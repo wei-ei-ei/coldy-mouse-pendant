@@ -2,3 +2,7 @@ assets/candidates/
 *.exe
 Coldy.exe.config
 coldy.ini
+.vs/
+tools/__pycache__/
+.workbuddy-ai/
+*.mp4

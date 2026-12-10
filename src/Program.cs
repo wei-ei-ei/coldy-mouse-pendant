@@ -18,10 +18,10 @@ using Microsoft.Win32;
 // The pendant itself is a transparent, topmost, click-through layered window.
 class Program
 {
-    public const string AppVersion = "1.7.0";
+    public const string AppVersion = "1.8.0";
     // One-time changelog revision, decoupled from AppVersion so showing the
     // update log never bumps the version nor triggers the auto-update offer.
-    public const string NotesRev = "kge-6";
+    public const string NotesRev = "girl-1";
     static EventWaitHandle showEvent;
 
     [STAThread]
@@ -78,27 +78,52 @@ class PendantForm : Form
     Bitmap[] form2;
     float anchor2X;
     float anchor2Y;
-    Bitmap[] form4;
-    float anchor4X;
-    float anchor4Y;
     // Every form is scaled by its own opaque height, so the "人物大小"
     // slider produces exactly the same on-screen snowman height everywhere.
     float bodySpriteH = 1f;
     float body2H = 1f;
+    // Form 3 keeps four looks: normal, sleep (idle), dizzy (swing) and the
+    // hair variant of normal (5 left clicks, only while normal).
+    // Sub-state: 0 normal, 2 dizzy, 3 sleep.
+    Bitmap form3Normal;
+    Bitmap form3Blink;
+    Bitmap form3Dizzy;
+    Bitmap form3Sleep;
+    readonly float[] body3H = new float[4];
+    readonly PointF[] anchor3 = new PointF[4];
+    int form3State;
+    long form3Since;
+    long form3DetectAt;
+    long dizzyUntil;
+    long dizzyCooldown;
+    int f3LastSign;
+    float f3SwingAccum;
+    readonly List<long> f3Swings = new List<long>();
+    int f3LastCursorX;
+    bool f3HaveCursor;
+    long f3NextBlink;
+    long f3BlinkUntil;
+    Bitmap f3Prev;
+    long f3TransStart = -10000;
+    Bitmap form3HairNormal;
+    Bitmap form3HairBlink;
+    // Form 4: the girl, played as a looping sprite-sheet animation (no fades).
+    Bitmap[] form4;
     float body4H = 1f;
+    PointF anchor4;
+    public bool hairUnlocked;
+    public bool hairOn;
+    int clickRun;
+    long clickLast;
+    bool clickPrevDown;
+    public bool nightEnable = true;
+    DateTime lastNightToast;
+    public event Action HairStateChanged;
+    public bool InNormalState { get { return formIndex == 2 && form3State == 0; } }
     int formIndex;
     int animFrame;
     double animTime;
     const int AnimFrameMs = 100;
-    // One bounce in about three quarters of a second, close to the recorded dance.
-    const int SingFrameMs = 8;
-    // Scaled singing frames, shifted inside the bitmap so the bob never resamples the edge.
-    Bitmap[] singScaled;
-    int singScaledW;
-    int singScaledH;
-    Bitmap singShifted;
-    int singReadyFrame = -1;
-    float singReadyDip = -1f;
     readonly Rope rope = new Rope(RopeSegments, 120f, Gravity);
     float scale;
     float anchorX;
@@ -159,10 +184,26 @@ class PendantForm : Form
                 form2 = null;
             }
         }
-        // The singing form (cocococo / coldy-form4.gif) is archived in the
-        // repository but is no longer loaded or offered by the software.
         bodySpriteH = BodyHeight(sprite);
         if (form2 != null && form2.Length > 0) body2H = BodyHeight(form2[0]);
+        form3Normal = LoadPng(Path.Combine(dir, "assets", "coldy-form3-normal.png"));
+        form3Blink = LoadPng(Path.Combine(dir, "assets", "coldy-form3-blink.png"));
+        form3Dizzy = LoadPng(Path.Combine(dir, "assets", "coldy-form3-dizzy.png"));
+        form3Sleep = LoadPng(Path.Combine(dir, "assets", "coldy-form3-sleep.png"));
+        form3HairNormal = LoadPng(Path.Combine(dir, "assets", "coldy-form3-hair-normal.png"));
+        form3HairBlink = LoadPng(Path.Combine(dir, "assets", "coldy-form3-hair-blink.png"));
+        form4 = LoadSheet(Path.Combine(dir, "assets", "coldy-form4-sheet.png"), 8, 96);
+        if (form4 != null && form4.Length > 0)
+        {
+            body4H = BodyHeight(form4[0]);
+            anchor4 = FindAnchor(form4[0]);
+        }
+        body3H[0] = form3Normal != null ? BodyHeight(form3Normal) : bodySpriteH;
+        body3H[2] = form3Dizzy != null ? BodyHeight(form3Dizzy) : body3H[0];
+        body3H[3] = form3Sleep != null ? BodyHeight(form3Sleep) : body3H[0];
+        anchor3[0] = form3Normal != null ? FindAnchor(form3Normal) : new PointF(anchorSpriteX, anchorSpriteY);
+        anchor3[2] = form3Dizzy != null ? FindAnchor(form3Dizzy) : anchor3[0];
+        anchor3[3] = form3Sleep != null ? FindAnchor(form3Sleep) : anchor3[0];
         ApplyMetrics();
 
         MemoryStream stream;
@@ -216,11 +257,16 @@ class PendantForm : Form
         {
             for (int i = 0; i < form2.Length; i++) form2[i].Dispose();
         }
+        if (form3Normal != null) form3Normal.Dispose();
+        if (form3Blink != null) form3Blink.Dispose();
+        if (form3Dizzy != null) form3Dizzy.Dispose();
+        if (form3Sleep != null) form3Sleep.Dispose();
+        if (form3HairNormal != null) form3HairNormal.Dispose();
+        if (form3HairBlink != null) form3HairBlink.Dispose();
         if (form4 != null)
         {
             for (int i = 0; i < form4.Length; i++) form4[i].Dispose();
         }
-        ClearSingCache();
         base.OnFormClosed(e);
     }
 
@@ -273,13 +319,25 @@ class PendantForm : Form
 
     public void SetForm(int index)
     {
-        if (index == 2 && (form4 == null || form4.Length == 0)) index = 0;
+        if (index == 2 && form3Normal == null) index = 0;
         if (index == 1 && (form2 == null || form2.Length == 0)) index = 0;
-        if (index < 0 || index > 2) index = 0;
+        if (index == 3 && (form4 == null || form4.Length == 0)) index = 0;
+        if (index < 0 || index > 3) index = 0;
         if (formIndex == index) return;
         formIndex = index;
         animFrame = 0;
         animTime = 0;
+        if (index == 2)
+        {
+            form3State = 0;
+            form3Since = clock.ElapsedMilliseconds;
+            f3Swings.Clear();
+            f3HaveCursor = false;
+            f3NextBlink = clock.ElapsedMilliseconds + 2000;
+            f3BlinkUntil = 0;
+            f3Prev = null;
+            f3TransStart = -10000;
+        }
         ApplyMetrics();
     }
 
@@ -288,7 +346,8 @@ class PendantForm : Form
         if (displayHeight < 30f) displayHeight = 30f;
         float body = bodySpriteH;
         if (formIndex == 1) body = body2H;
-        else if (formIndex == 2) body = body4H;
+        else if (formIndex == 2) body = body3H[form3State];
+        else if (formIndex == 3) body = body4H;
         if (body < 1f) body = 1f;
         scale = displayHeight / body;
         float ax = anchorSpriteX;
@@ -300,8 +359,13 @@ class PendantForm : Form
         }
         else if (formIndex == 2)
         {
-            ax = anchor4X;
-            ay = anchor4Y;
+            ax = anchor3[form3State].X;
+            ay = anchor3[form3State].Y;
+        }
+        else if (formIndex == 3)
+        {
+            ax = anchor4.X;
+            ay = anchor4.Y;
         }
         anchorX = ax * scale;
         anchorY = ay * scale;
@@ -310,10 +374,23 @@ class PendantForm : Form
 
     Bitmap CurrentPicture()
     {
+        if (formIndex == 3 && form4 != null && form4.Length > 0)
+            return form4[animFrame];
         if (formIndex == 1 && form2 != null && form2.Length > 0)
             return form2[animFrame];
-        if (formIndex == 2 && form4 != null && form4.Length > 0)
-            return form4[animFrame];
+        if (formIndex == 2)
+        {
+            if (form3State == 2 && form3Dizzy != null) return form3Dizzy;
+            if (form3State == 3 && form3Sleep != null) return form3Sleep;
+            if (form3Normal != null)
+            {
+                bool hair = hairOn && hairUnlocked && form3HairNormal != null;
+                Bitmap n = hair ? form3HairNormal : form3Normal;
+                Bitmap b = hair ? form3HairBlink : form3Blink;
+                if (b != null && clock.ElapsedMilliseconds < f3BlinkUntil) return b;
+                return n;
+            }
+        }
         return sprite;
     }
 
@@ -481,6 +558,246 @@ class PendantForm : Form
         }
     }
 
+    // Dizzy overlay: spinning spiral eyes + three stars orbiting above the head.
+    void DrawDizzyOverlay(Graphics g, float dw, float dh, long now)
+    {
+        double t = now / 1000.0;
+        float[][] eyes = { new float[] { 0.4245f, 0.4108f, 0.041f }, new float[] { 0.5583f, 0.4072f, 0.041f } };
+        double ang = t * 0.9 * Math.PI;
+        for (int e = 0; e < 2; e++)
+        {
+            float cx = eyes[e][0] * dw;
+            float cy = eyes[e][1] * dh;
+            float er = eyes[e][2] * dw;
+            float lw = Math.Max(1.6f, er * 0.26f);
+            var pts = new PointF[96];
+            double tilt = (e == 0 ? -0.10 : -0.06);
+            double ct = Math.Cos(tilt), st = Math.Sin(tilt);
+            for (int i = 0; i < 96; i++)
+            {
+                double f = 0.12 + 0.88 * i / 95.0;
+                double th = ang + (f - 0.12) / 0.88 * 2.0 * Math.PI * 1.8;
+                double rr = er * f * (1.0 + 0.055 * Math.Sin(th * 3.0 + e));
+                double px = rr * Math.Cos(th);
+                double py = rr * Math.Sin(th) * 0.94;
+                pts[i] = new PointF(cx + (float)(px * ct - py * st), cy + (float)(px * st + py * ct));
+            }
+            var pens = new Pen[10];
+            {
+                for (int k = 0; k < 10; k++)
+                {
+                    float w = lw * (1f - 0.75f * k / 9f);
+                    pens[k] = new Pen(Color.FromArgb(230, 52, 50, 48), w);
+                    pens[k].StartCap = LineCap.Round;
+                    pens[k].EndCap = LineCap.Round;
+                }
+                // Thickness travels along the arm as a wave (thick->thin->thick per turn),
+                // drifting slowly against the material points so it never looks frozen.
+                var lvl = new int[96];
+                for (int i = 0; i < 96; i++)
+                {
+                    double m = i / 95.0;
+                    double tp = m > 0.62 ? (m - 0.62) / 0.38 : 0.0;
+                    double taper = 1.0 - 0.55 * (tp * tp * (3.0 - 2.0 * tp));
+                    double th0 = m * 2.0 * Math.PI * 1.8;
+                    double wave = 0.5 + 0.5 * Math.Sin(th0 - ang * 0.65 + e * 1.7);
+                    double factor = taper * (0.62 + 0.38 * wave);
+                    int lv = (int)Math.Round((1.0 - factor) / 0.75 * 9.0);
+                    if (lv < 0) lv = 0;
+                    if (lv > 9) lv = 9;
+                    lvl[i] = lv;
+                }
+                for (int i = 0; i + 1 < 96; i++)
+                    g.DrawLine(pens[lvl[i]], pts[i], pts[i + 1]);
+                for (int k = 0; k < 10; k++) pens[k].Dispose();
+            }
+        }
+        float ocx = 0.5f * dw, ocy = 0.20f * dh;
+        float orx = 0.16f * dw, ory = 0.030f * dh;
+        float sr = 0.030f * dw;
+        using (var yellow = new SolidBrush(Color.FromArgb(240, 250, 200, 40)))
+        {
+            for (int i = 0; i < 3; i++)
+            {
+                double a = t * (2.0 * Math.PI / 1.2) + i * (2.0 * Math.PI / 3.0);
+                float sx = ocx + (float)(orx * Math.Cos(a));
+                float sy = ocy + (float)(ory * Math.Sin(a));
+                DrawStar(g, yellow, sx, sy, sr, (float)a);
+            }
+        }
+    }
+
+    static void DrawStar(Graphics g, Brush b, float cx, float cy, float r, float rot)
+    {
+        var pts = new PointF[10];
+        for (int i = 0; i < 10; i++)
+        {
+            double rr = (i % 2 == 0) ? r : r * 0.45;
+            double a = rot + i * Math.PI / 5.0 - Math.PI / 2.0;
+            pts[i] = new PointF(cx + (float)(rr * Math.Cos(a)), cy + (float)(rr * Math.Sin(a)));
+        }
+        g.FillPolygon(b, pts);
+    }
+
+    void DrawSleepOverlay(Graphics g, float dw, float dh, long now)
+    {
+        // Zzz：浅蓝字＋白描边，从头侧向右上方飘升，边升边变大；
+        // 中段保持满亮度，只在首尾淡入淡出，三颗错相位循环。
+        double t = now / 1000.0;
+        const float x0 = 0.60f, y0 = 0.30f;   // 冒出点（头右侧）
+        const float rise = 0.19f, drift = 0.13f; // 上升高度 / 右飘宽度（相对 dh/dw）
+        using (var ff = new FontFamily("Segoe UI"))
+        using (var fmt = StringFormat.GenericDefault)
+        {
+            for (int i = 0; i < 3; i++)
+            {
+                double ph = (t / 3.6 + i / 3.0) % 1.0;
+                float a = ph < 0.12 ? (float)(ph / 0.12)
+                    : (ph > 0.78 ? (float)(1.0 - (ph - 0.78) / 0.22) : 1f);
+                if (a <= 0.02f) continue;
+                float ease = (float)(ph * ph * (3.0 - 2.0 * ph)); // smoothstep
+                float x = (x0 + drift * ease) * dw;
+                float y = (y0 - rise * ease) * dh;
+                float size = (0.032f + 0.058f * ease) * dw;
+                int al = (int)(255 * a);
+                using (var path = new GraphicsPath())
+                {
+                    path.AddString("Z", ff, (int)FontStyle.Bold, size, new PointF(x, y), fmt);
+                    using (var wp = new Pen(Color.FromArgb(al, 255, 255, 255), Math.Max(2f, size * 0.17f)))
+                    using (var fb = new SolidBrush(Color.FromArgb(al, 142, 210, 240)))
+                    {
+                        wp.LineJoin = LineJoin.Round;
+                        g.DrawPath(wp, path);
+                        g.FillPath(fb, path);
+                    }
+                }
+            }
+        }
+    }
+
+    static void DrawAlpha(Graphics g, Bitmap b, float dw, float dh, float a)
+    {
+        if (a <= 0f) return;
+        if (a >= 1f) { g.DrawImage(b, 0, 0, dw, dh); return; }
+        var cm = new System.Drawing.Imaging.ColorMatrix();
+        cm.Matrix33 = a;
+        var ia = new System.Drawing.Imaging.ImageAttributes();
+        ia.SetColorMatrix(cm);
+        g.DrawImage(b, new Rectangle(0, 0, (int)dw, (int)dh), 0, 0, b.Width, b.Height, GraphicsUnit.Pixel, ia);
+    }
+
+    // Form 3 scene brain: idle / typing / master-output audio / swing reversals.
+    // Every-tick (8ms) global left-click edge counter; Form3Update is throttled
+    // to 100ms and would miss short click down-phases.
+    void PollHairClicks(long now)
+    {
+        bool ldown = (GetAsyncKeyState(0x01) & 0x8000) != 0;
+        // Hair only toggles from the normal look; clicks in sleep/dizzy don't count.
+        if (formIndex != 2 || form3State != 0) { clickRun = 0; clickPrevDown = ldown; return; }
+        if (ldown && !clickPrevDown)
+        {
+            if (now - clickLast > 1000) clickRun = 0;
+            clickLast = now;
+            clickRun++;
+            if (clickRun >= 5)
+            {
+                clickRun = 0;
+                if (!hairUnlocked) { hairUnlocked = true; hairOn = true; }
+                else hairOn = !hairOn;
+                if (HairStateChanged != null) HairStateChanged();
+            }
+        }
+        clickPrevDown = ldown;
+    }
+
+    // Every-tick (8ms) left/right swing detector: 5 reversals inside 3s -> dizzy.
+    // Kept out of Form3Update because its 100ms throttle misses fast reversals.
+    void PollSwingDizzy(long now)
+    {
+        Point c = CursorPosition();
+        if (f3HaveCursor)
+        {
+            int dx = c.X - f3LastCursorX;
+            int sign = dx > 2 ? 1 : (dx < -2 ? -1 : 0);
+            if (sign != 0)
+            {
+                if (f3LastSign != 0 && sign != f3LastSign && Math.Abs(f3SwingAccum) >= 25f)
+                {
+                    f3Swings.Add(now);
+                    f3SwingAccum = 0;
+                }
+                f3LastSign = sign;
+            }
+            f3SwingAccum += dx;
+            if (Math.Abs(f3SwingAccum) > 400f) f3SwingAccum = 0;
+        }
+        f3LastCursorX = c.X;
+        f3HaveCursor = true;
+        while (f3Swings.Count > 0 && now - f3Swings[0] > 3000) f3Swings.RemoveAt(0);
+        if (f3Swings.Count >= 5 && now > dizzyCooldown)
+        {
+            dizzyUntil = now + 4000;
+            dizzyCooldown = now + 10000;
+            f3Swings.Clear();
+        }
+    }
+
+    void Form3Update(long now)
+    {
+        if (now - form3DetectAt < 100) return;
+        form3DetectAt = now;
+        if (now >= f3NextBlink) { f3BlinkUntil = now + 140; f3NextBlink = now + 3600; }
+
+        long idle = IdleMs();
+
+        if (nightEnable && DateTime.Now.Hour == 1 && lastNightToast != DateTime.Now.Date)
+        {
+            lastNightToast = DateTime.Now.Date;
+            tray.ShowBalloonTip(4000, "Coldy", "凌晨一点啦，该睡咯", ToolTipIcon.Info);
+        }
+
+        int want;
+        if (now < dizzyUntil) want = 2;
+        else if (idle >= 60000) want = 3;
+        else want = 0;
+        if (want != form3State)
+        {
+            bool interrupt = want == 2 || form3State == 2;
+            if (interrupt || now - form3Since >= 1500)
+            {
+                f3Prev = CurrentPicture();
+                f3TransStart = now;
+                form3State = want;
+                form3Since = now;
+                animFrame = 0;
+                animTime = 0;
+                ApplyMetrics();
+            }
+        }
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct LASTINPUTINFO { public uint cbSize; public uint dwTime; }
+    [DllImport("user32.dll")]
+    static extern bool GetLastInputInfo(ref LASTINPUTINFO plii);
+    [DllImport("user32.dll")]
+    static extern short GetAsyncKeyState(int vKey);
+
+    static long IdleMs()
+    {
+        var lii = new LASTINPUTINFO();
+        lii.cbSize = (uint)Marshal.SizeOf(typeof(LASTINPUTINFO));
+        if (!GetLastInputInfo(ref lii)) return 0;
+        return (long)((uint)Environment.TickCount - lii.dwTime);
+    }
+
+    static Bitmap LoadPng(string path)
+    {
+        if (!File.Exists(path)) return null;
+        try { return new Bitmap(path); }
+        catch { return null; }
+    }
+
     static Bitmap[] LoadGif(string path)
     {
         using (Image img = Image.FromFile(path))
@@ -510,6 +827,37 @@ class PendantForm : Form
         }
     }
 
+    static Bitmap[] LoadSheet(string path, int cols, int count)
+    {
+        if (!File.Exists(path)) return null;
+        try
+        {
+            using (var src = new Bitmap(path))
+            {
+                int fw = src.Width / cols;
+                int rows = (count + cols - 1) / cols;
+                int fh = src.Height / rows;
+                if (fw < 1 || fh < 1) return null;
+                var frames = new Bitmap[count];
+                for (int i = 0; i < count; i++)
+                {
+                    int cx = (i % cols) * fw;
+                    int cy = (i / cols) * fh;
+                    var f = new Bitmap(fw, fh, PixelFormat.Format32bppArgb);
+                    using (var g = Graphics.FromImage(f))
+                    {
+                        g.Clear(Color.Transparent);
+                        g.DrawImage(src, new Rectangle(0, 0, fw, fh),
+                            cx, cy, fw, fh, GraphicsUnit.Pixel);
+                    }
+                    frames[i] = f;
+                }
+                return frames;
+            }
+        }
+        catch { return null; }
+    }
+
     void Tick()
     {
         if (ticking) return;
@@ -522,147 +870,6 @@ class PendantForm : Form
         {
             ticking = false;
         }
-    }
-
-    void ClearSingCache()
-    {
-        if (singScaled != null)
-        {
-            for (int i = 0; i < singScaled.Length; i++)
-            {
-                if (singScaled[i] != null) singScaled[i].Dispose();
-            }
-        }
-        singScaled = null;
-        singScaledW = 0;
-        singScaledH = 0;
-        singReadyFrame = -1;
-        singReadyDip = -1f;
-        if (singShifted != null)
-        {
-            singShifted.Dispose();
-            singShifted = null;
-        }
-    }
-
-    // Scale each singing frame once, then slide that bitmap by a fraction of a pixel.
-    // The slide stays inside the transparent padding, so the belly edge is never resampled.
-    Bitmap SingMoved(int frame, int iw, int ih, float dip)
-    {
-        if (iw < 1) iw = 1;
-        if (ih < 1) ih = 1;
-        if (singScaled == null || singScaledW != iw || singScaledH != ih)
-        {
-            ClearSingCache();
-            singScaled = new Bitmap[form4.Length];
-            singScaledW = iw;
-            singScaledH = ih;
-        }
-        if (singScaled[frame] == null)
-        {
-            var scaled = new Bitmap(iw, ih, PixelFormat.Format32bppArgb);
-            using (var sg = Graphics.FromImage(scaled))
-            {
-                sg.Clear(Color.Transparent);
-                sg.InterpolationMode = InterpolationMode.HighQualityBilinear;
-                sg.PixelOffsetMode = PixelOffsetMode.Half;
-                sg.CompositingMode = CompositingMode.SourceOver;
-                Bitmap raw = form4[frame];
-                sg.DrawImage(raw,
-                    new Rectangle(0, 0, iw, ih),
-                    0, 0, raw.Width, raw.Height,
-                    GraphicsUnit.Pixel);
-            }
-            singScaled[frame] = scaled;
-            singReadyFrame = -1;
-        }
-        if (singShifted == null || singShifted.Width != iw || singShifted.Height != ih)
-        {
-            if (singShifted != null) singShifted.Dispose();
-            singShifted = new Bitmap(iw, ih, PixelFormat.Format32bppArgb);
-            singReadyFrame = -1;
-        }
-        if (singReadyFrame != frame || singReadyDip != dip)
-        {
-            ShiftDown(singScaled[frame], singShifted, dip);
-            singReadyFrame = frame;
-            singReadyDip = dip;
-        }
-        return singShifted;
-    }
-
-    static unsafe void ShiftDown(Bitmap src, Bitmap dst, float dip)
-    {
-        int w = src.Width;
-        int h = src.Height;
-        if (dip < 0f) dip = 0f;
-        var rect = new Rectangle(0, 0, w, h);
-        BitmapData sd = src.LockBits(rect, ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
-        BitmapData dd = dst.LockBits(rect, ImageLockMode.WriteOnly, PixelFormat.Format32bppArgb);
-        try
-        {
-            byte* s = (byte*)sd.Scan0;
-            byte* d = (byte*)dd.Scan0;
-            int ss = sd.Stride;
-            int ds = dd.Stride;
-            for (int y = 0; y < h; y++)
-            {
-                float sy = y - dip;
-                int y0 = (int)Math.Floor(sy);
-                float f = sy - y0;
-                float w0 = 1f - f;
-                int y1 = y0 + 1;
-                byte* dp = d + y * ds;
-                byte* r0 = ((uint)y0 < (uint)h) ? s + y0 * ss : null;
-                byte* r1 = ((uint)y1 < (uint)h) ? s + y1 * ss : null;
-                for (int x = 0; x < w; x++)
-                {
-                    int p = x * 4;
-                    int b0 = 0, g0 = 0, r = 0, a0 = 0;
-                    int b1 = 0, g1 = 0, rr = 0, a1 = 0;
-                    if (r0 != null)
-                    {
-                        b0 = r0[p];
-                        g0 = r0[p + 1];
-                        r = r0[p + 2];
-                        a0 = r0[p + 3];
-                    }
-                    if (r1 != null)
-                    {
-                        b1 = r1[p];
-                        g1 = r1[p + 1];
-                        rr = r1[p + 2];
-                        a1 = r1[p + 3];
-                    }
-                    float af = a0 * w0 + a1 * f;
-                    if (af < 0.5f)
-                    {
-                        dp[p] = 0;
-                        dp[p + 1] = 0;
-                        dp[p + 2] = 0;
-                        dp[p + 3] = 0;
-                        continue;
-                    }
-                    float inv = 1f / af;
-                    dp[p] = ClampByte((b0 * a0 * w0 + b1 * a1 * f) * inv);
-                    dp[p + 1] = ClampByte((g0 * a0 * w0 + g1 * a1 * f) * inv);
-                    dp[p + 2] = ClampByte((r * a0 * w0 + rr * a1 * f) * inv);
-                    dp[p + 3] = ClampByte(af);
-                }
-            }
-        }
-        finally
-        {
-            src.UnlockBits(sd);
-            dst.UnlockBits(dd);
-        }
-    }
-
-    static byte ClampByte(float v)
-    {
-        if (v <= 0f) return 0;
-        if (v >= 255f) return 255;
-        return (byte)(v + 0.5f);
     }
 
     void TickCore()
@@ -688,31 +895,20 @@ class PendantForm : Form
             hiddenApplied = false;
         }
 
+        PollHairClicks(now);
+        if (formIndex == 2) { PollSwingDizzy(now); Form3Update(now); }
         Bitmap[] anim = null;
         if (formIndex == 1) anim = form2;
-        else if (formIndex == 2) anim = form4;
+        if (formIndex == 3) anim = form4;
+        int frameMs = formIndex == 3 ? 83 : AnimFrameMs;
         if (anim != null && anim.Length > 1)
         {
             animTime += elapsed;
-            if (formIndex == 2)
+            while (animTime >= frameMs)
             {
-                // One frame per tick, so the faster dance still shows every frame.
-                if (animTime >= SingFrameMs)
-                {
-                    animTime -= SingFrameMs;
-                    if (animTime > SingFrameMs) animTime = SingFrameMs;
-                    animFrame++;
-                    if (animFrame >= anim.Length) animFrame = 0;
-                }
-            }
-            else
-            {
-                while (animTime >= AnimFrameMs)
-                {
-                    animTime -= AnimFrameMs;
-                    animFrame++;
-                    if (animFrame >= anim.Length) animFrame = 0;
-                }
+                animTime -= frameMs;
+                animFrame++;
+                if (animFrame >= anim.Length) animFrame = 0;
             }
         }
 
@@ -809,27 +1005,25 @@ class PendantForm : Form
             g.TranslateTransform(px - winX, py - winY);
             g.RotateTransform(angle * (180f / (float)Math.PI));
             g.TranslateTransform(-anchorX, -anchorY);
-            if (formIndex == 2)
+            Bitmap show = picture;
+            float meltAlpha = 1f;
+            if (formIndex == 2 && form3State == 3)
             {
-                int iw = (int)Math.Round(dw);
-                int ih = (int)Math.Round(dh);
-                if (iw < 1) iw = 1;
-                if (ih < 1) ih = 1;
-                float dip = 0f;
-                if (form4 != null && form4.Length > 1)
-                {
-                    double turn = animFrame / (double)form4.Length;
-                    double wave = 0.5 - 0.5 * Math.Cos(turn * 2.0 * Math.PI);
-                    dip = (float)(wave * 18.0 * scale);
-                }
-                // Bob is inside the bitmap. A 1:1 draw keeps the belly edge from being filtered away.
-                Bitmap moved = SingMoved(animFrame, iw, ih, dip);
-                g.DrawImage(moved, new Rectangle(0, 0, iw, ih), 0, 0, iw, ih, GraphicsUnit.Pixel);
+                float br = 1f + (float)(Math.Sin(now / 1000.0 * 1.6) * 0.015);
+                g.ScaleTransform(br, br);
+            }
+            if (formIndex == 2 && f3Prev != null && now - f3TransStart < 300)
+            {
+                float t = (now - f3TransStart) / 300f;
+                DrawAlpha(g, f3Prev, dw, dh, 1f - t);
+                DrawAlpha(g, show, dw, dh, t * meltAlpha);
             }
             else
             {
-                g.DrawImage(picture, 0, 0, dw, dh);
+                DrawAlpha(g, show, dw, dh, meltAlpha);
             }
+            if (formIndex == 2 && form3State == 2) DrawDizzyOverlay(g, dw, dh, now);
+            if (formIndex == 2 && form3State == 3) DrawSleepOverlay(g, dw, dh, now);
             g.Restore(state);
 
             Premultiply(bmp);
@@ -1447,6 +1641,8 @@ class SettingsForm : Form
     readonly IceSlider sizeBar = new IceSlider();
     readonly IceSlider cursorSizeBar = new IceSlider();
     readonly ComboBox formBox = new ComboBox();
+    MenuItem hairItem;
+    MenuItem nightItem;
     readonly ComboBox cursorBox = new ComboBox();
     readonly Button colorButton = new Button();
     readonly Panel colorSwatch = new Panel();
@@ -1457,9 +1653,11 @@ class SettingsForm : Form
     readonly Button hideButton = new Button();
     readonly CheckBox startupBox = new CheckBox();
     readonly CheckBox backgroundBox = new CheckBox();
+    readonly Button updateButton = new Button();
+    string newTag;
+    string newUrl;
     readonly MarkButton minButton = new MarkButton();
     readonly MarkButton closeButton = new MarkButton();
-    readonly System.Windows.Forms.Timer updateTimer = new System.Windows.Forms.Timer();
     Bitmap logo;
     int hairlineY;
     int markDrawH;
@@ -1483,13 +1681,103 @@ class SettingsForm : Form
     bool updating;
     string settingsPath;
     Color ropeColor = Color.FromArgb(55, 55, 62);
+    // Form 4 keeps its own rope color (warm orange by default); editing the
+    // rope under forms 1-3 never touches it, and vice versa.
+    Color ropeColorGirl = Color.FromArgb(240, 160, 80);
+    Color ActiveRopeColor
+    {
+        get { return formBox.SelectedIndex == 3 ? ropeColorGirl : ropeColor; }
+    }
     readonly int[] customColors = DefaultCustomColors();
     int boxHeight = 34;
-    static readonly Color Ice = Color.FromArgb(231, 243, 248);
-    static readonly Color Ink = Color.FromArgb(45, 58, 68);
-    static readonly Color Field = Color.White;
-    static readonly Color Line = Color.FromArgb(214, 226, 234);
-    static readonly Color Muted = Color.FromArgb(90, 104, 116);
+    public static Color Ice = Color.FromArgb(231, 243, 248);
+    public static Color Ink = Color.FromArgb(45, 58, 68);
+    public static Color Field = Color.White;
+    public static Color Line = Color.FromArgb(214, 226, 234);
+    public static Color Muted = Color.FromArgb(90, 104, 116);
+    public static Color Accent = Color.FromArgb(75, 168, 212);
+    public static Color Track = Color.FromArgb(206, 222, 232);
+    public static Color FillOff = Color.FromArgb(170, 186, 196);
+    public static Color BtnBorder = Color.FromArgb(196, 214, 224);
+    public static Color BtnOver = Color.FromArgb(220, 236, 244);
+    public static Color BtnDown = Color.FromArgb(206, 228, 238);
+    public static Color SectionBar = Color.FromArgb(150, 200, 226);
+    public static bool warmTheme;
+    bool logoGirl;
+
+    // Form 4 (the girl) repaints the whole console from ice-blue to warm
+    // apricot / orange; every other form keeps the original ice palette.
+    public static void SetTheme(bool warm)
+    {
+        warmTheme = warm;
+        if (warm)
+        {
+            Ice = Color.FromArgb(255, 244, 229);
+            Ink = Color.FromArgb(92, 62, 38);
+            Field = Color.FromArgb(255, 250, 242);
+            Line = Color.FromArgb(240, 214, 182);
+            Muted = Color.FromArgb(150, 116, 84);
+            Accent = Color.FromArgb(240, 150, 60);
+            Track = Color.FromArgb(244, 222, 196);
+            FillOff = Color.FromArgb(210, 190, 168);
+            BtnBorder = Color.FromArgb(236, 204, 168);
+            BtnOver = Color.FromArgb(252, 232, 206);
+            BtnDown = Color.FromArgb(248, 220, 186);
+            SectionBar = Color.FromArgb(240, 160, 80);
+        }
+        else
+        {
+            Ice = Color.FromArgb(231, 243, 248);
+            Ink = Color.FromArgb(45, 58, 68);
+            Field = Color.White;
+            Line = Color.FromArgb(214, 226, 234);
+            Muted = Color.FromArgb(90, 104, 116);
+            Accent = Color.FromArgb(75, 168, 212);
+            Track = Color.FromArgb(206, 222, 232);
+            FillOff = Color.FromArgb(170, 186, 196);
+            BtnBorder = Color.FromArgb(196, 214, 224);
+            BtnOver = Color.FromArgb(220, 236, 244);
+            BtnDown = Color.FromArgb(206, 228, 238);
+            SectionBar = Color.FromArgb(150, 200, 226);
+        }
+    }
+
+    void RefreshTheme()
+    {
+        BackColor = Ice;
+        ForeColor = Ink;
+        foreach (Control c in Controls)
+        {
+            if (c is Label) { c.BackColor = Ice; c.ForeColor = Ink; }
+            else if (c is Button)
+            {
+                var b = (Button)c;
+                b.BackColor = Field; b.ForeColor = Ink;
+                b.FlatAppearance.BorderColor = BtnBorder;
+                b.FlatAppearance.MouseOverBackColor = BtnOver;
+                b.FlatAppearance.MouseDownBackColor = BtnDown;
+            }
+            else if (c is ComboBox) { c.BackColor = Field; c.ForeColor = Ink; }
+            else if (c is IceSlider) { c.BackColor = Ice; c.Invalidate(); }
+            else if (c is MarkButton) { c.BackColor = Ice; c.Invalidate(); }
+            else if (c is Panel && c != colorSwatch) { c.BackColor = SectionBar; }
+            else if (c is CheckBox) { c.BackColor = Ice; c.ForeColor = Ink; ((CheckBox)c).FlatStyle = FlatStyle.Flat; }
+        }
+        RefreshUpdateButton();
+        Invalidate();
+    }
+
+    void LoadLogo(bool girl)
+    {
+        string dir = Path.GetDirectoryName(Application.ExecutablePath);
+        string p = Path.Combine(dir, "assets", girl ? "coldy-logo-girl.png" : "coldy-logo.png");
+        if (logo != null) { logo.Dispose(); logo = null; }
+        if (File.Exists(p))
+        {
+            try { logo = new Bitmap(p); }
+            catch { logo = null; }
+        }
+    }
 
     public SettingsForm()
     {
@@ -1555,9 +1843,9 @@ class SettingsForm : Form
         PrepareButton(colorButton);
         colorButton.Text = "选择颜色";
         PrepareCombo(formBox);
-        // The singing form (cocococo) is archived in assets/ but no longer
-        // offered; only the two base forms remain in the dropdown.
-        formBox.Items.AddRange(new object[] { "形态 1", "形态 2" });
+        // The karaoke form is archived under assets/archive and no longer
+        // offered; the dropdown keeps the three live forms.
+        formBox.Items.AddRange(new object[] { "形态 1", "形态 2", "形态 3", "形态 4" });
         formBox.SelectedIndex = 0;
         PrepareCombo(cursorBox);
         cursorBox.Items.AddRange(new object[] { "系统默认", "Ice", "Pixel", "Frost's Descent" });
@@ -1611,6 +1899,15 @@ class SettingsForm : Form
         backgroundBox.ForeColor = Ink;
         backgroundBox.SetBounds(168, y + 4, 120, boxHeight);
         Controls.Add(backgroundBox);
+        // Tiny update button pinned to the bottom-right corner; themed by
+        // RefreshTheme like every other button (ice for forms 1-3, warm for 4).
+        PrepareButton(updateButton);
+        updateButton.Text = "检查更新";
+        updateButton.AutoSize = true;
+        updateButton.SetBounds(right - 88, y + 4, 88, boxHeight);
+        Controls.Add(updateButton);
+        updateButton.Click += delegate { ClickUpdate(); };
+        updateButton.Paint += delegate(object s, PaintEventArgs e) { PaintUpdateBadge(e.Graphics); };
         y += boxHeight + 20;
         ClientSize = new Size(clientW, y);
 
@@ -1662,24 +1959,21 @@ class SettingsForm : Form
         var menu = pendant.TrayIcon.ContextMenu;
         menu.MenuItems.Add(new MenuItem("显示控制台", delegate { ShowSettings(); }));
         menu.MenuItems.Add(new MenuItem("隐藏人物", delegate { ToggleHidden(); }));
+        hairItem = new MenuItem("", delegate { ToggleHair(); });
+        menu.MenuItems.Add(hairItem);
+        RefreshHairItem();
+        pendant.HairStateChanged += delegate { RefreshHairItem(); SaveSettings(); };
+        nightItem = new MenuItem("熬夜提醒", delegate { ToggleNight(); });
+        nightItem.Checked = pendant.nightEnable;
+        menu.MenuItems.Add(nightItem);
         menu.MenuItems.Add(new MenuItem("退出", delegate { RequestExit(); }));
         pendant.TrayIcon.DoubleClick += delegate { ShowSettings(); };
 
         hotkeyTimer.Interval = 30;
         hotkeyTimer.Tick += delegate { PollHotkey(); };
         hotkeyTimer.Start();
-        updateTimer.Interval = 10 * 60 * 1000;
-        updateTimer.Tick += delegate { CheckForUpdate(); };
-        updateTimer.Start();
-        var firstCheck = new System.Windows.Forms.Timer();
-        firstCheck.Interval = 4000;
-        firstCheck.Tick += delegate
-        {
-            firstCheck.Stop();
-            firstCheck.Dispose();
-            CheckForUpdate();
-        };
-        firstCheck.Start();
+        // No background release polling: a new version may only surface after
+        // the user opens the console and presses "检查更新" themselves.
         var listener = new Thread((ThreadStart)delegate
         {
             while (!IsDisposed)
@@ -1693,6 +1987,7 @@ class SettingsForm : Form
         listener.IsBackground = true;
         listener.Start();
         MatchBoxHeights();
+        PositionUpdateButton();
         ApplyRound();
         if (NotesRequested() || !releaseNotesSeen)
             Load += delegate { BeginInvoke((MethodInvoker)ShowReleaseNotes); };
@@ -1728,7 +2023,7 @@ class SettingsForm : Form
     int AddSection(int y, string title)
     {
         var bar = new Panel();
-        bar.BackColor = Color.FromArgb(150, 200, 226);
+        bar.BackColor = SectionBar;
         bar.SetBounds(28, y + 5, 3, 14);
         Controls.Add(bar);
         var label = new Label();
@@ -1791,10 +2086,10 @@ class SettingsForm : Form
         button.UseVisualStyleBackColor = false;
         button.BackColor = Field;
         button.ForeColor = Ink;
-        button.FlatAppearance.BorderColor = Color.FromArgb(196, 214, 224);
+        button.FlatAppearance.BorderColor = BtnBorder;
         button.FlatAppearance.BorderSize = 1;
-        button.FlatAppearance.MouseOverBackColor = Color.FromArgb(220, 236, 244);
-        button.FlatAppearance.MouseDownBackColor = Color.FromArgb(206, 228, 238);
+        button.FlatAppearance.MouseOverBackColor = BtnOver;
+        button.FlatAppearance.MouseDownBackColor = BtnDown;
     }
 
     static void PrepareCombo(ComboBox box)
@@ -1827,7 +2122,7 @@ class SettingsForm : Form
             dialog.FullOpen = false;
             dialog.AnyColor = true;
             dialog.SolidColorOnly = false;
-            dialog.Color = ropeColor;
+            dialog.Color = ActiveRopeColor;
             dialog.CustomColors = (int[])customColors.Clone();
             DialogResult result = dialog.ShowDialog(this);
             if (dialog.CustomColors != null && dialog.CustomColors.Length > 0)
@@ -1840,7 +2135,8 @@ class SettingsForm : Form
                 SaveSettings();
                 return;
             }
-            ropeColor = dialog.Color;
+            if (formBox.SelectedIndex == 3) ropeColorGirl = dialog.Color;
+            else ropeColor = dialog.Color;
             ShowRopeColor();
             ApplyAll(false);
         }
@@ -1866,7 +2162,7 @@ class SettingsForm : Form
 
     void ShowRopeColor()
     {
-        colorSwatch.BackColor = ropeColor;
+        colorSwatch.BackColor = ActiveRopeColor;
     }
 
     void FitButton(Button button, string text)
@@ -1910,9 +2206,13 @@ class SettingsForm : Form
         Text = "Coldy";
         pendant.SetName("Coldy");
         pendant.SetRopeLength(ropeBar.Value);
-        pendant.SetRopeColor(ropeColor);
+        pendant.SetRopeColor(ActiveRopeColor);
         pendant.SetDisplayHeight(sizeBar.Value);
         pendant.SetForm(formBox.SelectedIndex);
+        bool girl = formBox.SelectedIndex == 3;
+        if (warmTheme != girl) { SetTheme(girl); RefreshTheme(); }
+        if (logoGirl != girl) { logoGirl = girl; LoadLogo(girl); Invalidate(); }
+        ShowRopeColor();
         pendant.SetCursorSize(cursorSizeBar.Value, cursorBox.SelectedIndex != 0);
         if (cursor) ApplyCursor();
         SaveSettings();
@@ -2248,11 +2548,12 @@ class SettingsForm : Form
             dialog.Font = new Font("Microsoft YaHei UI", 9f);
             dialog.BackColor = Color.White;
             dialog.TopMost = true;
-            string heading = "再见了k歌之王";
+            string heading = "她一出场，控制台就暖了";
             string body = "更新改动：\r\n"
-                + "· 移除 cocococo「k歌」唱歌形态：下拉仅形态1/2，不再加载 form4。\r\n"
-                + "· 新增四档光标方案。\r\n"
-                + "· 统一光标尺寸接口；修复像素光标大小无法调整的问题。";
+                + "· 新增形态4 女版 Coldy：循环动图，微笑/张嘴/吃惊一直做表情。\r\n"
+                + "· 头部身体持续呼吸、轻浮、微倾，无淡入淡出。\r\n"
+                + "· 选中形态4 控制台整套换暖黄/杏/橘配色，logo 换女版。\r\n"
+                + "· 女版弧底无脚，导线手自然下垂带黑色端帽。";
             Font headFont = new Font("Microsoft YaHei UI", 10f, FontStyle.Bold);
             Size measured;
             int lineH;
@@ -2428,10 +2729,19 @@ class SettingsForm : Form
         }
     }
 
-    void CheckForUpdate()
+    // Sole way a release reaches the user: they pressed the corner button.
+    void ClickUpdate()
     {
-        if (updateBusy || updating || exitRequested) return;
+        if (updating || exitRequested || IsDisposed) return;
+        if (newTag != null)
+        {
+            OfferUpdate(newTag, newUrl);
+            return;
+        }
+        if (updateBusy) return;
         updateBusy = true;
+        updateButton.Text = "检查中…";
+        PositionUpdateButton();
         ThreadPool.QueueUserWorkItem(delegate
         {
             string tag = null;
@@ -2439,42 +2749,174 @@ class SettingsForm : Form
             bool newer = false;
             try { newer = UpdateClient.TryGetNewer(Program.AppVersion, out tag, out url); }
             catch { newer = false; }
-            if (!newer || IsDisposed)
-            {
-                updateBusy = false;
-                return;
-            }
-            string foundTag = tag;
-            string foundUrl = url;
             try
             {
                 BeginInvoke((MethodInvoker)delegate
                 {
-                    try { OfferUpdate(foundTag, foundUrl); }
-                    finally { updateBusy = false; }
+                    updateBusy = false;
+                    if (newer)
+                    {
+                        newTag = tag;
+                        newUrl = url;
+                        RefreshUpdateButton();
+                        OfferUpdate(tag, url);
+                    }
+                    else
+                    {
+                        updateButton.Text = "已是最新";
+                        PositionUpdateButton();
+                        var back = new System.Windows.Forms.Timer();
+                        back.Interval = 1500;
+                        back.Tick += delegate
+                        {
+                            back.Stop();
+                            back.Dispose();
+                            RefreshUpdateButton();
+                        };
+                        back.Start();
+                    }
                 });
             }
-            catch
-            {
-                updateBusy = false;
-            }
+            catch { updateBusy = false; }
         });
     }
 
+    void PositionUpdateButton()
+    {
+        updateButton.Left = ClientSize.Width - 28 - updateButton.Width;
+        updateButton.Top = startupBox.Top + (startupBox.Height - updateButton.Height) / 2;
+    }
+
+    void RefreshUpdateButton()
+    {
+        if (newTag != null)
+        {
+            updateButton.Text = "立即更新";
+            updateButton.ForeColor = Accent;
+        }
+        else
+        {
+            updateButton.Text = "检查更新";
+            updateButton.ForeColor = Ink;
+        }
+        PositionUpdateButton();
+        updateButton.Invalidate();
+    }
+
+    void PaintUpdateBadge(Graphics g)
+    {
+        if (newTag == null) return;
+        using (var b = new SolidBrush(Accent))
+            g.FillEllipse(b, updateButton.Width - 10, 3, 7, 7);
+    }
+
+    // The update prompt deliberately carries no changelog: version + a choice,
+    // nothing else. The user decides whether this version gets installed.
     void OfferUpdate(string tag, string url)
     {
         if (updating || exitRequested || IsDisposed) return;
-        DialogResult answer = MessageBox.Show(
-            "发现新版本 " + tag + "，是否现在更新？",
-            "Coldy",
-            MessageBoxButtons.YesNo,
-            MessageBoxIcon.Information,
-            MessageBoxDefaultButton.Button1,
-            MessageBoxOptions.DefaultDesktopOnly);
-        if (answer != DialogResult.Yes) return;
+        if (!AskUpdate(tag)) return;
         updating = true;
-        updateTimer.Stop();
         BeginDownload(url);
+    }
+
+    bool AskUpdate(string tag)
+    {
+        Color accent = Accent;
+        Color ink = Ink;
+        Color field = Field;
+        Color line = Line;
+        Color muted = Muted;
+        string heading = "发现新版本 " + tag;
+        string body = "现在更新会立刻下载新版本，装好后自动重新打开 Coldy。\r\n不想现在装的话，稍后在控制台点“立即更新”也一样。";
+        Font headFont = new Font("Microsoft YaHei UI", 11f, FontStyle.Bold);
+        Font bodyFont = Font;
+        int lineH;
+        SizeF headSize;
+        SizeF bodySize;
+        int primaryW;
+        int secondaryW;
+        using (Graphics g = Graphics.FromHwnd(IntPtr.Zero))
+        {
+            lineH = (int)Math.Ceiling(bodyFont.GetHeight(g));
+            headSize = g.MeasureString(heading, headFont);
+            bodySize = g.MeasureString(body, bodyFont);
+            primaryW = (int)Math.Ceiling(g.MeasureString("现在更新", bodyFont).Width) + 34;
+            secondaryW = (int)Math.Ceiling(g.MeasureString("以后再说", bodyFont).Width) + 34;
+        }
+        int pad = 22;
+        int headH = (int)Math.Ceiling(headSize.Height);
+        int bodyH = (int)Math.Ceiling(bodySize.Height);
+        int btnH = lineH + 14;
+        int contentW = (int)Math.Ceiling(Math.Max(headSize.Width, bodySize.Width));
+        int clientW = Math.Max(300, contentW + pad * 2);
+        int buttonsY = pad + headH + 10 + bodyH + 18;
+
+        var dialog = new Form();
+        dialog.FormBorderStyle = FormBorderStyle.None;
+        dialog.ShowInTaskbar = false;
+        dialog.StartPosition = FormStartPosition.Manual;
+        dialog.BackColor = field;
+        dialog.ForeColor = ink;
+        dialog.Font = bodyFont;
+        dialog.Text = "Coldy";
+        dialog.ClientSize = new Size(clientW, buttonsY + btnH + pad - 4);
+        dialog.TopMost = true;
+
+        var head = new Label();
+        head.Text = heading;
+        head.Font = headFont;
+        head.BackColor = field;
+        head.ForeColor = accent;
+        head.AutoSize = false;
+        head.SetBounds(pad, pad, clientW - pad * 2, headH);
+
+        var text = new Label();
+        text.Text = body;
+        text.BackColor = field;
+        text.ForeColor = ink;
+        text.AutoSize = false;
+        text.UseCompatibleTextRendering = true;
+        text.SetBounds(pad, pad + headH + 10, clientW - pad * 2, bodyH);
+
+        var primary = new Button();
+        primary.Text = "现在更新";
+        PrepareButton(primary);
+        primary.BackColor = accent;
+        primary.ForeColor = Color.White;
+        primary.FlatAppearance.BorderSize = 0;
+        primary.FlatAppearance.MouseOverBackColor = ControlPaint.Dark(accent, 0.08f);
+        primary.FlatAppearance.MouseDownBackColor = ControlPaint.Dark(accent, 0.18f);
+        primary.SetBounds(clientW - pad - primaryW, buttonsY, primaryW, btnH);
+        primary.DialogResult = DialogResult.OK;
+
+        var secondary = new Button();
+        secondary.Text = "以后再说";
+        PrepareButton(secondary);
+        secondary.BackColor = field;
+        secondary.ForeColor = muted;
+        secondary.SetBounds(clientW - pad - primaryW - 8 - secondaryW, buttonsY, secondaryW, btnH);
+        secondary.DialogResult = DialogResult.Cancel;
+
+        dialog.Controls.Add(head);
+        dialog.Controls.Add(text);
+        dialog.Controls.Add(primary);
+        dialog.Controls.Add(secondary);
+        dialog.AcceptButton = primary;
+        dialog.CancelButton = secondary;
+        dialog.Paint += delegate(object sender, PaintEventArgs e)
+        {
+            using (Pen pen = new Pen(line))
+                e.Graphics.DrawRectangle(pen, 0, 0, dialog.ClientSize.Width - 1, dialog.ClientSize.Height - 1);
+        };
+        Rectangle owner = Bounds;
+        dialog.Location = new Point(
+            owner.Left + (owner.Width - dialog.Width) / 2,
+            owner.Top + (owner.Height - dialog.Height) / 2);
+        bool accepted = dialog.ShowDialog(this) == DialogResult.OK;
+        dialog.Dispose();
+        headFont.Dispose();
+        return accepted;
     }
 
     void BeginDownload(string url)
@@ -2501,7 +2943,6 @@ class SettingsForm : Form
                     string message = ex.Message;
                     BeginInvoke((MethodInvoker)delegate
                     {
-                        updateTimer.Start();
                         MessageBox.Show("更新没有完成。\r\n" + message, "Coldy");
                     });
                 }
@@ -2525,7 +2966,7 @@ class SettingsForm : Form
             + "goto wait\r\n"
             + ")\r\n"
             + "xcopy /e /y /i \"" + unpacked + "\\*\" \"" + dest + "\" >nul\r\n"
-            + "start \"\" \"" + exe + "\" --notes\r\n"
+            + "start \"\" \"" + exe + "\"\r\n"
             + "del \"%~f0\"\r\n";
         File.WriteAllText(bat, script, Encoding.Default);
         var start = new ProcessStartInfo();
@@ -2548,7 +2989,6 @@ class SettingsForm : Form
         }
         exitRequested = true;
         hotkeyTimer.Stop();
-        updateTimer.Stop();
         if (cursorApplied) CursorFactory.Restore();
         SaveSettings();
         if (logo != null) logo.Dispose();
@@ -2577,6 +3017,7 @@ class SettingsForm : Form
             int n;
             if (key == "rope") SetBar(ropeBar, val);
             else if (key == "ropeColor") ropeColor = ParseColor(val);
+            else if (key == "ropeColorGirl") ropeColorGirl = ParseColor(val);
             else if (key == "customColors") ParseCustomColors(val);
             else if (key == "size") SetBar(sizeBar, val);
             else if (key == "cursorSize") SetBar(cursorSizeBar, val);
@@ -2597,7 +3038,11 @@ class SettingsForm : Form
                 if (int.TryParse(val, out n)) fileMod = n;
             }
             else if (key == "hotkey") hotkeyText = val;
+            else if (key == "hairUnlocked") pendant.hairUnlocked = val == "1";
+            else if (key == "hairOn") pendant.hairOn = val == "1";
+            else if (key == "nightEnable") pendant.nightEnable = val == "1";
         }
+        RefreshHairItem();
         if (sawVk) hotkeyVk = fileVk;
         if (sawVk2) hotkeyVk2 = fileVk2;
         if (!sawVk2 && fileMod != 0 && hotkeyVk != 0)
@@ -2655,16 +3100,52 @@ class SettingsForm : Form
             cursorBox.SelectedIndex = 0;
     }
 
+    void RefreshHairItem()
+    {
+        if (hairItem == null) return;
+        if (!pendant.hairUnlocked)
+        {
+            hairItem.Text = "头发形态（连续左键 5 次解锁）";
+            hairItem.Enabled = false;
+            hairItem.Checked = false;
+        }
+        else
+        {
+            hairItem.Text = "头发形态";
+            hairItem.Enabled = true;
+            hairItem.Checked = pendant.hairOn;
+        }
+    }
+
+    void ToggleHair()
+    {
+        if (!pendant.hairUnlocked || !pendant.InNormalState) return;
+        pendant.hairOn = !pendant.hairOn;
+        RefreshHairItem();
+        SaveSettings();
+    }
+
+    void ToggleNight()
+    {
+        pendant.nightEnable = !pendant.nightEnable;
+        nightItem.Checked = pendant.nightEnable;
+        SaveSettings();
+    }
+
     void SelectForm(string val)
     {
-        // "3"/"4" are the archived cocococo keys; fall back to the base form.
+        // "3" selects the scene-composite form (form 3); "4" selects the girl.
         if (val == "2" || val == "gif") formBox.SelectedIndex = 1;
+        else if (val == "3") formBox.SelectedIndex = 2;
+        else if (val == "4") formBox.SelectedIndex = 3;
         else formBox.SelectedIndex = 0;
     }
 
     static string FormKey(int index)
     {
         if (index == 1) return "2";
+        if (index == 2) return "3";
+        if (index == 3) return "4";
         return "1";
     }
 
@@ -2682,6 +3163,7 @@ class SettingsForm : Form
         }
         string text = "rope=" + ropeBar.Value + "\r\n"
             + "ropeColor=" + ropeColor.R + "," + ropeColor.G + "," + ropeColor.B + "\r\n"
+            + "ropeColorGirl=" + ropeColorGirl.R + "," + ropeColorGirl.G + "," + ropeColorGirl.B + "\r\n"
             + "customColors=" + colors + "\r\n"
             + "size=" + sizeBar.Value + "\r\n"
             + "form=" + FormKey(formBox.SelectedIndex) + "\r\n"
@@ -2692,6 +3174,9 @@ class SettingsForm : Form
             + "hotkeyVk2=" + hotkeyVk2 + "\r\n"
             + "startup=" + (startupBox.Checked ? "1" : "0") + "\r\n"
             + "background=" + (backgroundBox.Checked ? "1" : "0") + "\r\n"
+            + "hairUnlocked=" + (pendant.hairUnlocked ? "1" : "0") + "\r\n"
+            + "hairOn=" + (pendant.hairOn ? "1" : "0") + "\r\n"
+            + "nightEnable=" + (pendant.nightEnable ? "1" : "0") + "\r\n"
             + "notes=" + (releaseNotesSeen ? Program.NotesRev : "") + "\r\n";
         try { File.WriteAllText(settingsPath, text); }
         catch { }
@@ -2761,7 +3246,7 @@ class IceSlider : Control
         SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
         Height = 28;
         Cursor = Cursors.Hand;
-        BackColor = Color.FromArgb(231, 243, 248);
+        BackColor = SettingsForm.Ice;
     }
 
     protected override void OnMouseDown(MouseEventArgs e)
@@ -2815,8 +3300,8 @@ class IceSlider : Control
         int range = maximum - minimum;
         float t = range <= 0 ? 0f : (current - minimum) / (float)range;
         int fillW = (int)(trackW * t);
-        Color fill = Enabled ? Color.FromArgb(75, 168, 212) : Color.FromArgb(170, 186, 196);
-        using (var brush = new SolidBrush(Color.FromArgb(206, 222, 232)))
+        Color fill = Enabled ? SettingsForm.Accent : SettingsForm.FillOff;
+        using (var brush = new SolidBrush(SettingsForm.Track))
             g.FillRectangle(brush, pad, cy - 2, trackW, 4);
         if (fillW > 0)
         {
@@ -2849,7 +3334,7 @@ class MarkButton : Control
     {
         SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
         Cursor = Cursors.Hand;
-        BackColor = Color.FromArgb(231, 243, 248);
+        BackColor = SettingsForm.Ice;
         Size = new Size(34, 34);
         TabStop = false;
     }
@@ -2874,10 +3359,10 @@ class MarkButton : Control
         g.SmoothingMode = SmoothingMode.AntiAlias;
         if (hot)
         {
-            using (var brush = new SolidBrush(Color.FromArgb(214, 228, 236)))
+            using (var brush = new SolidBrush(SettingsForm.BtnOver))
                 g.FillEllipse(brush, 1, 1, Width - 3, Height - 3);
         }
-        using (var pen = new Pen(Color.FromArgb(45, 58, 68), 2f))
+        using (var pen = new Pen(SettingsForm.Ink, 2f))
         {
             pen.StartCap = LineCap.Round;
             pen.EndCap = LineCap.Round;
@@ -3904,9 +4389,23 @@ public class CursorFactory
 
     static IntPtr Make(string style, int size)
     {
-        int hx, hy;
-        using (var bmp = Render(style, size, out hx, out hy))
-            return FromBitmap(bmp, hx, hy);
+        // Supersample 2x then bicubic-downscale: thin sub-glyphs (e.g. the four
+        // move arrows) are only a few px at target size and direct anti-aliasing
+        // leaves stair-steps that show up on plain bright backgrounds (WPS).
+        int hx2, hy2;
+        using (var big = Render(style, size * 2, out hx2, out hy2))
+        {
+            var bmp = new Bitmap(size, size, PixelFormat.Format32bppArgb);
+            using (var g = Graphics.FromImage(bmp))
+            {
+                g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                g.DrawImage(big, 0, 0, size, size);
+            }
+            IntPtr cur = FromBitmap(bmp, hx2 / 2, hy2 / 2);
+            bmp.Dispose();
+            return cur;
+        }
     }
 
     // Renders one pointer with the production drawing code. Make uses it to

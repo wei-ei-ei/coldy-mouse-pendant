@@ -30,23 +30,27 @@
 
 本仓库只包含 Coldy 这一个角色。形象来自《Colder》MV 中的雪人：圆身、条纹围巾、头顶金属勺、右侧彩色线缆，以及一只闭合的眼睛和一只蓝色发光眼睛。
 
-## v1.7.0
+## v1.8.0
 
-- 移除 cocococo「k歌」唱歌形态：下拉仅形态1/2，不再加载 form4。
-- 新增四档光标方案（系统默认 / 冰川 / 像素 / 霜降）。
-- 统一光标尺寸接口；修复像素光标大小无法调整的问题。
-- 自动更新仅在仓库发布更高版本正式 release 时触发。
+- 控制台右下角新增「检查更新」按钮；发现新版本时按钮点亮为「立即更新」并带小圆点。
+- 取消后台自动检查：新版本只能由你点「检查更新」发现，装不装由你决定。
+- 更新提示改为与界面同色的自绘弹窗（形态1–3 冰蓝，形态4 暖橙），只问一次，不列更新日志。
+- 形态3 眼睛按官方比例重排：左纽扣眼、右蓝眼的大小与位置重新对齐。
+- 形态3 身体略微收小，头身比更贴近官方。
+- 晕眩螺旋线随旋转由粗变细再变粗，两圈大小一致。
 
 ---
 
-- Removed the cocococo singing form: the form dropdown now offers only Form 1/2 and form4 is no longer loaded.
-- Added four cursor schemes (System default / Ice / Pixel / Frost's Descent).
-- Unified the cursor sizing API; fixed pixel cursors ignoring the size setting.
-- Auto-update now triggers only when a newer published release exists in the repository.
+- Added a "检查更新" (check for updates) button in the bottom-right corner of the console; it lights up as "立即更新" with a dot when a new version exists.
+- Removed the background poller: a release can only surface when you press the button, and installing it is your call.
+- The update prompt is now a self-drawn dialog in the current palette (ice blue for forms 1–3, warm orange for form 4); it asks once and shows no changelog.
+- Form 3 eyes re-aligned to the official proportions: the button eye and the blue eye are resized and repositioned.
+- Form 3 body slightly shrunk for a closer head-to-body ratio.
+- The dizzy spiral now thickens and thins as it turns, and both loops are the same size.
 
 ## 安装
 
-发布包可直接运行，无需编译环境。当前版本是 [v1.7.0](https://github.com/wei-ei-ei/coldy-mouse-pendant/releases/tag/v1.7.0)：[Coldy-1.7.0-win.zip](https://github.com/wei-ei-ei/coldy-mouse-pendant/releases/download/v1.7.0/Coldy-1.7.0-win.zip)。压缩包内是 `Coldy.exe`、`Coldy.exe.config`、`assets/coldy.png`、`assets/coldy-form2.gif`、`assets/coldy-form4.gif`、`assets/coldy-logo.png`。
+发布包可直接运行，无需编译环境。当前版本是 [v1.8.0](https://github.com/wei-ei-ei/coldy-mouse-pendant/releases/tag/v1.8.0)：[Coldy-1.8.0-win.zip](https://github.com/wei-ei-ei/coldy-mouse-pendant/releases/download/v1.8.0/Coldy-1.8.0-win.zip)。压缩包内是 `Coldy.exe`、`Coldy.exe.config`、`README.md`/`README.en.md` 和整个 `assets\` 目录（角色图、logo、图标与光标资源）。
 
 1. 下载并解压发布包，保持目录结构不变。
 2. 运行 `Coldy.exe`。
@@ -134,7 +138,7 @@
 
 ### 更新
 
-程序启动后，以及之后大约每 10 分钟，会查看 GitHub 上的最新 Release。只有发布了比当前版本更新、且带有 `Coldy-*-win.zip` 的 Release 时才会询问。选择更新后，程序下载压缩包，退出，替换同目录下的文件，然后重新打开。选择稍后则继续使用当前版本。仓库需要保持公开，这样未登录的程序才能读到 Release。
+控制台右下角的「检查更新」是唯一的检查入口。程序不在后台拉取 Release，也不会自己弹出任何新版本提示。点一下按钮，才会去读 GitHub 上的最新 Release：如果有比当前版本更新、带 `Coldy-*-win.zip` 的正式 Release，按钮变成「立即更新」并亮起小圆点，同时弹出同色提示框问你要不要现在更新。选「现在更新」会下载压缩包、退出、替换同目录下的文件并自动重新打开；选「以后再说」就继续用当前版本，之后随时可以再点。仓库需要保持公开，这样未登录的程序才能读到 Release。
 
 ## 运行参数
 

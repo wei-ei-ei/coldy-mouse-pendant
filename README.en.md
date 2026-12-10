@@ -30,16 +30,18 @@
 
 This repository contains only one character, Coldy. The design comes from the snowman in the 《Colder》 music video: a round body, a striped scarf, a metal spoon on the head, a colorful cable on the right side, one closed eye, and one glowing blue eye.
 
-## v1.7.0
+## v1.8.0
 
-- Removed the cocococo singing form: the form dropdown now offers only Form 1/2 and form4 is no longer loaded.
-- Added four cursor schemes (System default / Ice / Pixel / Frost's Descent).
-- Unified the cursor sizing API; fixed pixel cursors ignoring the size setting.
-- Auto-update now triggers only when a newer published release exists in the repository.
+- Added a "检查更新" (check for updates) button in the bottom-right corner of the console; it lights up as "立即更新" with a dot when a new version exists.
+- Removed the background poller: a release can only surface when you press the button, and installing it is your call.
+- The update prompt is now a self-drawn dialog in the current palette (ice blue for forms 1–3, warm orange for form 4); it asks once and shows no changelog.
+- Form 3 eyes re-aligned to the official proportions: the button eye and the blue eye are resized and repositioned.
+- Form 3 body slightly shrunk for a closer head-to-body ratio.
+- The dizzy spiral now thickens and thins as it turns, and both loops are the same size.
 
 ## Install
 
-The release package runs out of the box; no build environment is needed. The current version is [v1.7.0](https://github.com/wei-ei-ei/coldy-mouse-pendant/releases/tag/v1.7.0): [Coldy-1.7.0-win.zip](https://github.com/wei-ei-ei/coldy-mouse-pendant/releases/download/v1.7.0/Coldy-1.7.0-win.zip). The archive contains `Coldy.exe`, `Coldy.exe.config`, `assets/coldy.png`, `assets/coldy-form2.gif`, `assets/coldy-form4.gif`, and `assets/coldy-logo.png`.
+The release package runs out of the box; no build environment is needed. The current version is [v1.8.0](https://github.com/wei-ei-ei/coldy-mouse-pendant/releases/tag/v1.8.0): [Coldy-1.8.0-win.zip](https://github.com/wei-ei-ei/coldy-mouse-pendant/releases/download/v1.8.0/Coldy-1.8.0-win.zip). The archive contains `Coldy.exe`, `Coldy.exe.config`, `README.md`/`README.en.md`, and the whole `assets\` folder (character art, logo, icon, cursor resources).
 
 1. Download the release package and extract it, keeping the directory layout intact.
 2. Run `Coldy.exe`.
@@ -127,7 +129,7 @@ Do not end `Coldy.exe` from Task Manager. Force-ending skips cursor restoration,
 
 ### Updates
 
-At startup, and roughly every 10 minutes afterwards, the program checks the latest GitHub Release. It only asks when a release newer than the current version with a `Coldy-*-win.zip` asset is published. Choosing to update downloads the archive, exits, replaces the files in the same directory, and restarts. Choosing later keeps the current version. The repository must stay public so the program can read Releases without signing in.
+The "检查更新" button in the bottom-right corner of the console is the only entry point. The program never polls Releases in the background and never pops up a new-version notice on its own. Pressing the button reads the latest GitHub Release: if a published release is newer than the current version and carries a `Coldy-*-win.zip` asset, the button turns into "立即更新" with a dot, and a dialog in the current palette asks whether to update now. Choosing "现在更新" downloads the archive, exits, replaces the files in the same directory, and restarts. Choosing "以后再说" keeps the current version; the button stays available. The repository must stay public so the program can read Releases without signing in.
 
 ## Runtime parameters
 
