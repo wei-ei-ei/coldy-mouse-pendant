@@ -33,11 +33,8 @@ This repository contains only one character, Coldy. The design comes from the sn
 ## v1.8.0
 
 - Added a "检查更新" (check for updates) button in the bottom-right corner of the console; it lights up as "立即更新" with a dot when a new version exists.
-- Removed the background poller: a release can only surface when you press the button, and installing it is your call.
-- The update prompt is now a self-drawn dialog in the current palette (ice blue for forms 1–3, warm orange for form 4); it asks once and shows no changelog.
-- Form 3 eyes re-aligned to the official proportions: the button eye and the blue eye are resized and repositioned.
-- Form 3 body slightly shrunk for a closer head-to-body ratio.
-- The dizzy spiral now thickens and thins as it turns, and both loops are the same size.
+- Removed the background poller: a new version can only surface after you press that button.
+- Added new forms.
 
 ## Install
 
