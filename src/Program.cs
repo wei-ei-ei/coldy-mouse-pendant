@@ -2828,29 +2828,27 @@ class SettingsForm : Form
         Color line = Line;
         Color muted = Muted;
         string heading = "发现新版本 " + tag;
-        string body = "现在更新会立刻下载新版本，装好后自动重新打开 Coldy。\r\n不想现在装的话，稍后在控制台点“立即更新”也一样。";
         Font headFont = new Font("Microsoft YaHei UI", 11f, FontStyle.Bold);
         Font bodyFont = Font;
         int lineH;
         SizeF headSize;
-        SizeF bodySize;
         int primaryW;
         int secondaryW;
         using (Graphics g = Graphics.FromHwnd(IntPtr.Zero))
         {
             lineH = (int)Math.Ceiling(bodyFont.GetHeight(g));
             headSize = g.MeasureString(heading, headFont);
-            bodySize = g.MeasureString(body, bodyFont);
             primaryW = (int)Math.Ceiling(g.MeasureString("现在更新", bodyFont).Width) + 34;
             secondaryW = (int)Math.Ceiling(g.MeasureString("以后再说", bodyFont).Width) + 34;
         }
         int pad = 22;
         int headH = (int)Math.Ceiling(headSize.Height);
-        int bodyH = (int)Math.Ceiling(bodySize.Height);
         int btnH = lineH + 14;
-        int contentW = (int)Math.Ceiling(Math.Max(headSize.Width, bodySize.Width));
-        int clientW = Math.Max(300, contentW + pad * 2);
-        int buttonsY = pad + headH + 10 + bodyH + 18;
+        // Version line and the button row are the whole prompt; the space the
+        // old explanation used to take is where the changelog goes later.
+        int clientW = Math.Max(300, Math.Max((int)Math.Ceiling(headSize.Width),
+            primaryW + 8 + secondaryW) + pad * 2);
+        int buttonsY = pad + headH + 22;
 
         var dialog = new Form();
         dialog.FormBorderStyle = FormBorderStyle.None;
@@ -2870,14 +2868,6 @@ class SettingsForm : Form
         head.ForeColor = accent;
         head.AutoSize = false;
         head.SetBounds(pad, pad, clientW - pad * 2, headH);
-
-        var text = new Label();
-        text.Text = body;
-        text.BackColor = field;
-        text.ForeColor = ink;
-        text.AutoSize = false;
-        text.UseCompatibleTextRendering = true;
-        text.SetBounds(pad, pad + headH + 10, clientW - pad * 2, bodyH);
 
         var primary = new Button();
         primary.Text = "现在更新";
@@ -2899,7 +2889,6 @@ class SettingsForm : Form
         secondary.DialogResult = DialogResult.Cancel;
 
         dialog.Controls.Add(head);
-        dialog.Controls.Add(text);
         dialog.Controls.Add(primary);
         dialog.Controls.Add(secondary);
         dialog.AcceptButton = primary;
