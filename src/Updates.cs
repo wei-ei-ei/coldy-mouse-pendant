@@ -216,9 +216,36 @@ static class UpdateClient
 
     public static ReleaseInfo Check()
     {
-        using (var response = Request(Latest).GetResponse())
-        using (var reader = new StreamReader(response.GetResponseStream(), Encoding.UTF8))
-            return Parse(reader.ReadToEnd());
+        try
+        {
+            using (var response = Request(Latest).GetResponse())
+            using (var reader = new StreamReader(response.GetResponseStream(), Encoding.UTF8))
+                return Parse(reader.ReadToEnd());
+        }
+        catch (WebException ex)
+        {
+            // Fallback when api.github.com returns HTTP 403 (unauthenticated 60 req/hr IP limit):
+            // github.com/.../releases/latest redirects to .../releases/tag/vX.Y.Z without API rate limits.
+            var resp = ex.Response as HttpWebResponse;
+            if (resp == null || resp.StatusCode != HttpStatusCode.Forbidden) throw;
+            return CheckViaWebRedirect();
+        }
+    }
+
+    static ReleaseInfo CheckViaWebRedirect()
+    {
+        var req = Request(Releases + "/latest");
+        req.AllowAutoRedirect = false;
+        using (var resp = (HttpWebResponse)req.GetResponse())
+        {
+            string loc = resp.Headers["Location"] ?? "";
+            var m = Regex.Match(loc, @"/releases/tag/([vV]?[0-9]+\.[0-9]+\.[0-9]+)\z");
+            if (!m.Success) return null;
+            string tag = m.Groups[1].Value;
+            string version = tag.TrimStart('v', 'V');
+            if (new Version(version) <= new Version(Program.AppVersion)) return null;
+            return new ReleaseInfo { Tag = tag, Notes = "发现新版本，点击确定前往 GitHub 发布页下载。" };
+        }
     }
 
     public static void Prepare(string root, ReleaseAsset asset, CancellationToken token, Action<int> progress)

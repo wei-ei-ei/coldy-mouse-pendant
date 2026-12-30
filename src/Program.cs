@@ -19,9 +19,6 @@ using Microsoft.Win32;
 class Program
 {
     public const string AppVersion = "1.9.0";
-    // One-time changelog revision, decoupled from AppVersion so showing the
-    // update log never bumps the version nor triggers the auto-update offer.
-    public const string NotesRev = "doctor-1";
     static EventWaitHandle showEvent;
 
     [STAThread]
@@ -1896,7 +1893,6 @@ partial class SettingsForm : Form
     bool capturingHotkey;
     bool chordDown;
     bool loading = true;
-    bool releaseNotesSeen;
     bool cursorApplied;
     bool exitRequested;
     bool startHidden;
@@ -2000,7 +1996,6 @@ partial class SettingsForm : Form
         PositionUpdateButton();
         RefreshTheme();
         ApplyRound();
-        if (NotesRequested()) Shown += delegate { ShowReleaseNotes(); };
         Shown += delegate { UpdateClient.SignalReady(); };
         pendant.Show();
     }
@@ -2442,27 +2437,6 @@ partial class SettingsForm : Form
         return false;
     }
 
-    static bool NotesRequested()
-    {
-        string[] args = Environment.GetCommandLineArgs();
-        for (int i = 1; i < args.Length; i++)
-        {
-            if (args[i] == "--notes") return true;
-        }
-        return false;
-    }
-
-    void ShowReleaseNotes()
-    {
-        string message = pendant.HasDoctor
-            ? "在「形态」中选择宠物医生。光标静止一分钟后蓝眼会半闭，移动即可唤醒。"
-            : "未找到宠物医生，请检查 assets 目录中的 coldy-form5-sheet.png。";
-        MessageBox.Show(this, message + "\r\n\r\n恢复经典控制台和绳子摆动，减少卡顿时的绘制开销。检查更新后可查看版本说明，下载校验通过后再确认安装。",
-            "Coldy " + Program.AppVersion, MessageBoxButtons.OK, MessageBoxIcon.None);
-        releaseNotesSeen = true;
-        SaveSettings();
-    }
-
     const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
     const string RunName = "Coldy";
 
@@ -2537,7 +2511,6 @@ partial class SettingsForm : Form
             else if (key == "cursor") SelectCursor(val);
             else if (key == "form") SelectForm(val);
             else if (key == "background") backgroundBox.Checked = val == "1";
-            else if (key == "notes") releaseNotesSeen = val == Program.NotesRev;
             else if (key == "hotkeyVk")
             {
                 if (int.TryParse(val, out n) && n > 0) { fileVk = n; sawVk = true; }
@@ -2677,8 +2650,7 @@ partial class SettingsForm : Form
             + "background=" + (backgroundBox.Checked ? "1" : "0") + "\r\n"
             + "hairUnlocked=" + (pendant.hairUnlocked ? "1" : "0") + "\r\n"
             + "hairOn=" + (pendant.hairOn ? "1" : "0") + "\r\n"
-            + "nightEnable=" + (pendant.nightEnable ? "1" : "0") + "\r\n"
-            + "notes=" + (releaseNotesSeen ? Program.NotesRev : "") + "\r\n";
+            + "nightEnable=" + (pendant.nightEnable ? "1" : "0") + "\r\n";
         try { File.WriteAllText(settingsPath, text); }
         catch { }
     }
