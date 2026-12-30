@@ -36,6 +36,12 @@
 - 修复软件卡顿或快速移动鼠标时，桌面偶尔残影或重复画出多个挂件的问题
 - 优化控制台界面与精简托盘菜单，应用内更新支持进度显示、自动校验与失败回退
 
+---
+
+- Added 4 dynamic forms: Pet Doctor, Western Cowboy, Shanghai Gentleman, and Sheep Curls.
+- Fixed occasional desktop ghosting or duplicate pendant frames during lag or rapid cursor movement.
+- Refined the console UI and tray menu, and added in-app update progress, verification, and automatic rollback.
+
 ## 安装
 
 发布包可直接运行，无需编译环境。当前版本是 [v1.9.0](https://github.com/wei-ei-ei/coldy-mouse-pendant/releases/tag/v1.9.0)：[Coldy-1.9.0-win.zip](https://github.com/wei-ei-ei/coldy-mouse-pendant/releases/download/v1.9.0/Coldy-1.9.0-win.zip)。压缩包内是 `Coldy.exe`、`Coldy.exe.config` 和整个 `assets\` 目录（角色图、logo、图标与光标资源）。
