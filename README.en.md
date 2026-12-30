@@ -30,21 +30,15 @@
 
 This repository contains only one character, Coldy. The design comes from the snowman in the 《Colder》 music video: a round body, a striped scarf, a metal spoon on the head, a colorful cable on the right side, one closed eye, and one glowing blue eye.
 
-## v1.9.0 · Local build
+## v1.9.0
 
-[Classic panel](docs/console.png) · [Doctor animation](docs/doctor.gif) · [Sprite sheet](assets/coldy-form5-sheet.png)
-
-Build with `build.bat`. Choose 宠物医生 in the 形态 dropdown. The doctor smiles with both eyes open. The blue eye half-closes after 60 seconds without cursor movement and opens immediately on movement. The doctor blinks briefly and reacts to fast flicks. The older v1.8.0 download below predates this build.
-
-## v1.8.0
-
-- Added a "检查更新" (check for updates) button in the bottom-right corner of the console; it lights up as "立即更新" with a dot when a new version exists.
-- Removed the background poller: a new version can only surface after you press that button.
-- Added new forms.
+- Added 4 dynamic forms: Pet Doctor, Western Cowboy, Shanghai Gentleman, and Sheep Curls.
+- Fixed occasional desktop ghosting or duplicate pendant frames during lag or rapid cursor movement.
+- Refined the console UI and tray menu, and added in-app update progress, SHA-256 verification, and automatic rollback.
 
 ## Install
 
-The release package runs out of the box; no build environment is needed. The current version is [v1.8.0](https://github.com/wei-ei-ei/coldy-mouse-pendant/releases/tag/v1.8.0): [Coldy-1.8.0-win.zip](https://github.com/wei-ei-ei/coldy-mouse-pendant/releases/download/v1.8.0/Coldy-1.8.0-win.zip). The archive contains `Coldy.exe`, `Coldy.exe.config`, `README.md`/`README.en.md`, and the whole `assets\` folder (character art, logo, icon, cursor resources).
+The release package runs out of the box; no build environment is needed. The current version is [v1.9.0](https://github.com/wei-ei-ei/coldy-mouse-pendant/releases/tag/v1.9.0): [Coldy-1.9.0-win.zip](https://github.com/wei-ei-ei/coldy-mouse-pendant/releases/download/v1.9.0/Coldy-1.9.0-win.zip). The archive contains `Coldy.exe`, `Coldy.exe.config`, and the whole `assets\` folder (character art, logo, icon, cursor resources).
 
 1. Download the release package and extract it, keeping the directory layout intact.
 2. Run `Coldy.exe`.
@@ -65,7 +59,7 @@ The build targets AnyCPU and runs on 32-bit and 64-bit Windows. The process decl
 | --- | --- | --- |
 | Operating system | Windows 7 SP1 and later | Covers Windows 8, 8.1, 10, and 11 |
 | Runtime | .NET Framework 4.5+ | 4.5 through 4.8 all work. Windows 10 1903 and Windows 11 ship with 4.8 built in |
-| Release package | v1.8.0 | No installer |
+| Release package | v1.9.0 | No installer |
 
 On systems without .NET Framework 4, install the [.NET Framework 4.8](https://dotnet.microsoft.com/download/dotnet-framework/net48) runtime first.
 

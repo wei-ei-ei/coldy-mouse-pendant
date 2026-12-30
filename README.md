@@ -36,21 +36,9 @@
 - 修复软件卡顿或快速移动鼠标时，桌面偶尔残影或重复画出多个挂件的问题
 - 优化控制台界面与精简托盘菜单，应用内更新支持进度显示、自动校验与失败回退
 
-## v1.8.0
-
-- 控制台右下角新增「检查更新」按钮；发现新版本时按钮点亮为「立即更新」并带小圆点。
-- 取消后台自动检查：新版本只能由你点「检查更新」发现。
-- 增加了新的形态。
-
----
-
-- Added a "检查更新" (check for updates) button in the bottom-right corner of the console; it lights up as "立即更新" with a dot when a new version exists.
-- Removed the background poller: a new version can only surface after you press that button.
-- Added new forms.
-
 ## 安装
 
-发布包可直接运行，无需编译环境。当前版本是 [v1.8.0](https://github.com/wei-ei-ei/coldy-mouse-pendant/releases/tag/v1.8.0)：[Coldy-1.8.0-win.zip](https://github.com/wei-ei-ei/coldy-mouse-pendant/releases/download/v1.8.0/Coldy-1.8.0-win.zip)。压缩包内是 `Coldy.exe`、`Coldy.exe.config`、`README.md`/`README.en.md` 和整个 `assets\` 目录（角色图、logo、图标与光标资源）。
+发布包可直接运行，无需编译环境。当前版本是 [v1.9.0](https://github.com/wei-ei-ei/coldy-mouse-pendant/releases/tag/v1.9.0)：[Coldy-1.9.0-win.zip](https://github.com/wei-ei-ei/coldy-mouse-pendant/releases/download/v1.9.0/Coldy-1.9.0-win.zip)。压缩包内是 `Coldy.exe`、`Coldy.exe.config` 和整个 `assets\` 目录（角色图、logo、图标与光标资源）。
 
 1. 下载并解压发布包，保持目录结构不变。
 2. 运行 `Coldy.exe`。
@@ -71,7 +59,7 @@
 | --- | --- | --- |
 | 操作系统 | Windows 7 SP1 及以上 | 覆盖 Windows 8、8.1、10、11 |
 | 运行时 | .NET Framework 4.5 及以上 | 4.5 至 4.8 均可。Windows 10 1903 与 Windows 11 已内置 4.8 |
-| 发布包 | v1.8.0 | 无安装程序 |
+| 发布包 | v1.9.0 | 无安装程序 |
 
 未安装 .NET Framework 4 的系统，请先安装 [.NET Framework 4.8](https://dotnet.microsoft.com/download/dotnet-framework/net48)。
 
