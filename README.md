@@ -23,12 +23,18 @@
 <p align="center">
   <a href="https://github.com/wei-ei-ei/coldy-mouse-pendant/releases/latest"><img alt="release" src="https://img.shields.io/github/v/release/wei-ei-ei/coldy-mouse-pendant?label=release"></a>
   &nbsp;
-  <img alt=".NET Framework 4.0 or newer" src="https://img.shields.io/badge/.NET%20Framework-4.0%2B-512BD4">
+  <img alt=".NET Framework 4.5 or newer" src="https://img.shields.io/badge/.NET%20Framework-4.5%2B-512BD4">
   &nbsp;
   <img alt="Windows" src="https://img.shields.io/badge/platform-Windows-0078D6">
 </p>
 
 本仓库只包含 Coldy 这一个角色。形象来自《Colder》MV 中的雪人：圆身、条纹围巾、头顶金属勺、右侧彩色线缆，以及一只闭合的眼睛和一只蓝色发光眼睛。
+
+## v1.9.0
+
+- 新增 4 个动态形态：宠物医生、西部牛仔、上海滩绅士、绵羊卷
+- 修复软件卡顿或快速移动鼠标时，桌面偶尔残影或重复画出多个挂件的问题
+- 优化控制台界面与精简托盘菜单，应用内更新支持进度显示、自动校验与失败回退
 
 ## v1.8.0
 
@@ -55,7 +61,7 @@
 
 登录时自动启动：按 `Win + R`，输入 `shell:startup`，将 `Coldy.exe` 的快捷方式放入该目录。
 
-`Coldy.exe` 从自身所在目录加载 `assets\coldy.png`、`assets\coldy-form2.gif` 和 `assets\coldy-logo.png`，并依据 `Coldy.exe.config` 选择 .NET Framework 4 运行时。`assets\coldy-form3.gif` 与 `assets\coldy-form4.gif`（cocococo）只作为草稿/归档保留在仓库，程序不再加载。
+`Coldy.exe` 从自身所在目录加载 `assets\coldy.png`、`assets\coldy-form2.gif` 和 `assets\coldy-logo.png`，并依据 `Coldy.exe.config` 选择 .NET Framework 4 运行时。`assets\coldy-form3.gif` 与 `assets\archive\coldy-form4.gif`（cocococo）只作为草稿/归档保留在仓库，程序不再加载。
 
 ## 运行环境
 
@@ -64,8 +70,8 @@
 | 依赖 | 版本 | 说明 |
 | --- | --- | --- |
 | 操作系统 | Windows 7 SP1 及以上 | 覆盖 Windows 8、8.1、10、11 |
-| 运行时 | .NET Framework 4.0 及以上 | 4.5 至 4.8 均可。Windows 10 1903 与 Windows 11 已内置 4.8 |
-| 发布包 | v1.7.0 | 无安装程序 |
+| 运行时 | .NET Framework 4.5 及以上 | 4.5 至 4.8 均可。Windows 10 1903 与 Windows 11 已内置 4.8 |
+| 发布包 | v1.8.0 | 无安装程序 |
 
 未安装 .NET Framework 4 的系统，请先安装 [.NET Framework 4.8](https://dotnet.microsoft.com/download/dotnet-framework/net48)。
 
@@ -83,14 +89,14 @@
 
 ### 设置窗口
 
-窗口是一块淡冰色的圆角面板，字号偏小，只保留控件本身。形态和光标的具体行为写在下面这张表里，窗口上不再重复说明。左上角是固定的 COLDY 涂鸦字标，不再显示人物预览，按住这一块可以拖动窗口；名字和名字字体都不可编辑。右上角是最小化和关闭。输入框、下拉框、按钮和颜色方块同一高度。
+拖动顶部字标移动窗口。按名称切换形态，暖杏形态沿用独立绳色。所有形态都跟随绳子自然摆动。旧配置中的 motion 选项会自动忽略。光标使用系统默认时，大小由 Windows 管理。右下角可手动检查更新。
 
 | 项 | 行为 |
 | --- | --- |
 | 绳子长度 | 0–1000 像素，当前值显示在滑块右侧。绳子越长关节越多，长绳也能平滑弯曲 |
 | 绳子颜色 | 「选择颜色」打开颜色盘，红、绿、蓝各 0–255。按钮右侧的方块显示当前颜色 |
-| 人物大小 | 按角色实际高度缩放，两个形态的雪人显示高度一致，悬挂点同步缩放 |
-| 形态 | 「形态 1」是原来的静图。「形态 2」用同一张图播放蹲跳、眨眼和轻微摇摆。唱歌形态「cocococo」已从软件移除：下拉不再提供、程序不再加载，资源 `assets/coldy-form4.gif` 与生成脚本仅保留在仓库作归档；旧配置 `form=3/4` 回退到形态 1。原来的侧身形态 3 草稿留在 `assets/coldy-form3.gif` |
+| 人物大小 | 按角色实际高度缩放，五个形态的雪人显示高度一致，悬挂点同步缩放 |
+| 形态 | 1 经典静图，2 蹲跳眨眼，3 晃晕与打盹，4 暖色女版，5 宠物医生（微笑、眨眼、轻摆和受惊） |
 | 光标 | 默认是「系统默认」，使用系统指针。「Ice」使用 Glacier 冰川光标：冰面般偏白的冰蓝渐变主体、墨色描边、白色外光晕，按所在控件切换箭头、手型、工字、雪花等待和缩放等 14 种形态，深浅背景都清晰。「Pixel」使用作者线框xiankuang 的动态像素光标（16×16 · 11 帧动画），按尺寸最近邻缩放并保留动画，覆盖 16 种形态（工字已重绘为居中对称、无阴影的瘦像素工字）。「Frost's Descent」使用 IP 材质形状光标：针织/毛毡/镀铬/冰晶/彩虹线缆母题即功能（针织拉伸=缩放、勺=帮助、雪球=移动、围巾结=禁止），14 态形状＋微动效，无人物无脸。拖动窗口边缘时为对应方向的双向箭头。设计源与交互预览见 `assets/cursors/` |
 | 光标大小 | 在「Ice」「Pixel」「Frost's Descent」下生效，整套指针使用同一边长 |
 | 隐藏快捷键 | 录制由两个按键组成的切换热键。点击后同时或依次按下两个键，`Esc` 取消。录制完成后，同时按下这两个键隐藏或显示人物 |
@@ -132,7 +138,9 @@
 
 ### 更新
 
-控制台右下角的「检查更新」是唯一的检查入口。程序不在后台拉取 Release，也不会自己弹出任何新版本提示。点一下按钮，才会去读 GitHub 上的最新 Release：如果有比当前版本更新、带 `Coldy-*-win.zip` 的正式 Release，按钮变成「立即更新」并亮起小圆点，同时弹出同色提示框问你要不要现在更新。选「现在更新」会下载压缩包、退出、替换同目录下的文件并自动重新打开；选「以后再说」就继续用当前版本，之后随时可以再点。仓库需要保持公开，这样未登录的程序才能读到 Release。
+手动点击「检查更新」。只有成功读取正式版本并完成比较后才会显示「已是最新」。失败时可重试，缺少匹配包或摘要时可前往发布页。点击「查看更新」确认版本、摘要和下载大小。下载可取消，核对大小和 SHA-256 后点「重启安装」。安装器保留 coldy.ini，备份被替换的文件，新进程未能在 30 秒内就绪时尝试恢复旧版。
+
+发布时使用正式标签 `vX.Y.Z` 和 `Coldy-X.Y.Z-win.zip`，程序、配置和 assets 放在根目录或同一个顶层目录。摘要取自 GitHub Release 的 digest 字段。
 
 ## 运行参数
 
@@ -143,7 +151,7 @@
 | 绳子长度 | `rope` | 0–1000 | 120 | 绳索静止长度，单位为像素。关节数随长度增长 |
 | 绳子颜色 | `ropeColor` | `R,G,B`，各 0–255 | `55,55,62` | 绳索颜色。默认是当前的深灰色 |
 | 人物大小 | `size` | 30–420 | 190 | 角色显示高度，单位为像素 |
-| 形态 | `form` | `1` 或 `2` | `1` | `1` 为静图，`2` 为 `assets/coldy-form2.gif`。旧配置里的 `3`/`4`（已归档的 cocococo）回退到 `1` |
+| 形态 | `form` | `1`–`5` | `1` | 数字对应形态顺序。兼容旧值 `gif`（形态 2）。医生图集缺失时，形态 5 回退到形态 1 |
 | 光标 | `cursor` | `scheme`、`pixel`、`felt` 或 `system` | `system` | `system` 使用系统指针，`scheme` 按场景切换冰川光标，`pixel` 使用动态像素光标，`felt` 使用Frost's Descent形状光标 |
 | 光标大小 | `cursorSize` | 16–128 | 32 | 指针边长，单位为像素 |
 | 隐藏快捷键 | `hotkey`、`hotkeyVk`、`hotkeyVk2` | 两个互异虚拟键码 | `F8` | 同时按下时切换可见性 |
@@ -170,30 +178,32 @@
 
 ## 开发
 
-实现为 C# 5 / WinForms，目标运行时为 .NET Framework 4，无 NuGet 依赖。界面、绳索求解与绘制位于 `src/Program.cs`。`src/app.manifest` 声明系统 DPI 感知，以及 Windows 7 至 Windows 10 的兼容性。`src/app.config` 声明可使用 .NET Framework 4.0 及以上运行时。
+实现为 C# 5 / WinForms，目标运行时为 .NET Framework 4，无 NuGet 依赖。绳索求解与绘制位于 `src/Program.cs`。`src/app.manifest` 声明系统 DPI 感知，以及 Windows 7 至 Windows 10 的兼容性。`src/app.config` 声明可使用 .NET Framework 4.5 及以上运行时。
 
-挂件窗口使用 `WS_EX_LAYERED` 与 `WS_EX_TRANSPARENT`。每帧将绳索和角色绘制到预乘 alpha 的 32 位位图，再通过 `UpdateLayeredWindow` 提交。
+挂件窗口使用 `WS_EX_LAYERED` 与 `WS_EX_TRANSPARENT`。绳子和角色共用可复用的 32 位预乘 alpha 位图。每次只向 `UpdateLayeredWindow` 提交本帧范围。提交失败会先隐藏挂件，释放缓冲区，80 毫秒后重试。
 
-形态 2 的动图由 `tools/MakeForm2Gif.cs` 从 `assets/coldy.png` 生成。原先的侧身形态 3 已从软件移除，`assets/coldy-form3.gif` 与 `tools/MakeForm3Gif.cs` 只作为草稿保留；唱歌形态「cocococo」也已从软件移除（下拉不提供、程序不加载），`assets/coldy-form4.gif` 与生成脚本仅归档保留。
+形态 2 的动图由 `tools/MakeForm2Gif.cs` 从 `assets/coldy.png` 生成。原先的侧身形态 3 已从软件移除，`assets/coldy-form3.gif` 与 `tools/MakeForm3Gif.cs` 只作为草稿保留；唱歌形态「cocococo」也已从软件移除（下拉不提供、程序不加载），`assets/archive/coldy-form4.gif` 与生成脚本仅归档保留。
 
 「cocococo」（已归档，软件不再加载/提供）的静态基底由 `tools/build_form4_hd.py` 从《Co歌之王》官方 1440×2560 原片的 41.2 秒帧重建：这一帧里角色正面开唱，嘴巴圆点在墨镜正下方居中可见，话筒贴在嘴边、彩虹粗管导线像手臂一样弯垂进身体右侧的插孔，领口的绿白与红白两段针织和蓝白长尾全部露出。抠图用 rembg 的 isnet-general-use 模型（u2net 在这帧会把身体右侧咬掉一块），掩码缺口再用「毛绒色约束生长」从原帧恢复——只允许长进亮色低饱和的毛绒像素，暗色舞台背景进不来。唱歌动画由 `tools/animate_form4_singing.py` 生成：话筒保持原片姿势不动，只有一圈平滑高斯位移场把话筒球向右下推约 14 像素，让嘴巴圆点从球的上缘整个露出来（导线管像真实线缆一样平滑拉伸，末端插孔不动）；嘴巴是画在原片嘴点上的软边椭圆精灵，闭合时恰好盖住嘴点、随节拍张合成更大的椭圆。身体用 `cv2.remap` 做**一次**连续形变——旋转角沿 y 在头与身之间平滑过渡，叠加头部上下点头和导线手臂的局部摆动，每个像素只采样一次，因此颈部不会出现两幅画面叠加的重影。为还原雪堆般的毛茸茸质感，白色毛绒在提亮之外叠加了多倍频噪声凹凸；轮廓上的舞台痕迹——亮色逆光晕、暗色台面边缘、底部的台面反光带——全部用内侧毛绒颜色重涂，不腐蚀 alpha、也不加暗色描边，勺柄与彩虹管导线等细结构保持完整，身体轮廓直接收在亮色毛绒上；下摆轮廓的 alpha 也做了平滑，摆动时边缘不会泛起波浪。GIF 调色板由帧像素（另补一段灰阶）中值切分而来，并使用误差扩散抖动，围巾与领口的渐变不会打块。最后叠加方向性明暗和两三个上升淡出的音符，输出 40 帧循环 GIF。绳索的段数按 `round(长度/40)+2` 动态取 2–28，`Rope.Resize` 会在保留当前形状的前提下插值出新关节。
 
 `tools/clean_2d_mascot.py` 剥掉白底 2D 立绘轮廓线外的白色贴纸边；`tools/make_logo.py` 从活动海报抠出彩色涂鸦字标；`tools/repair_form4.py` 是前一版基于手机录屏的实现，产物保留在 `assets/candidates/coldy-form4-screenrecord.gif`。这些脚本需要 Python 3.13、OpenCV、Pillow 与 rembg。原帖视频、完整身体高清精灵、2D 立绘与各版对比图都放在 `assets/candidates/`。
 
-三个形态的缩放都按各自不透明区域的实际高度归一化，`size` 是唯一的大小入口，切换形态不会忽大忽小。绳索锚点按当前生效的指针尺寸计算：`scheme`/`pixel` 用「光标大小」，`system` 用 `SystemInformation.CursorSize`，所以把自定义指针调很大再切回系统默认时不会保留旧偏移。绳索为仓库内实现的 Verlet 求解器。段长由距离约束维持，因此绳索弯曲而不被拉长。角色转角取末段方向。积分使用固定时间步；指针高速移动时限制单帧步数；静止一段时间后冻结，避免静止抖动。悬挂点位于头顶绒毛，金属勺不与绳索重叠。
+五个形态的缩放都按各自不透明区域的实际高度归一化，`size` 是唯一的大小入口，切换形态不会忽大忽小。绳索锚点按当前生效的指针尺寸计算：`scheme`/`pixel` 用「光标大小」，`system` 用 `SystemInformation.CursorSize`，所以把自定义指针调很大再切回系统默认时不会保留旧偏移。绳索为仓库内实现的 Verlet 求解器。段长由距离约束维持，因此绳索弯曲而不被拉长。角色转角取末段方向。积分使用固定时间步；指针高速移动时限制单帧步数；静止一段时间后冻结，避免静止抖动。悬挂点位于头顶绒毛，金属勺不与绳索重叠。
 
 系统指针由程序绘制。选择样式后替换常用指针资源；选择「系统默认」或正常退出时，通过 `SystemParametersInfo(SPI_SETCURSORS)` 恢复。两个普通按键的组合无法用 `RegisterHotKey` 表达，因此热键改为 `GetAsyncKeyState` 轮询，并在上升沿触发。
 
 在仓库根目录构建：
 
 ```bat
-C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe /nologo /unsafe /target:winexe /platform:anycpu /win32manifest:src\app.manifest /win32icon:assets\coldy.ico /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll /out:Coldy.exe src\Program.cs
+C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe /nologo /unsafe /target:winexe /platform:anycpu /win32manifest:src\app.manifest /win32icon:assets\coldy.ico /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll /r:System.Web.Extensions.dll /out:Coldy.exe src\Program.cs src\ConsoleUI.cs src\Updates.cs
 copy /Y src\app.config Coldy.exe.config
 ```
 
 可执行文件与配置文件输出到仓库根目录，以便加载同级 `assets`。`Coldy.exe` 与 `Coldy.exe.config` 不纳入版本控制。改动 `src/Program.cs` 后可直接双击根目录的 `build.bat` 重新编译；若挂件正在运行，先从托盘菜单「退出」，否则 `Coldy.exe` 被占用会写入失败。
 
 ```
+src/ConsoleUI.cs        竖版控制台、主题和形态选择
+src/Updates.cs          版本检查、下载校验和安装恢复
 src/Program.cs          挂件、绳索求解、设置窗口、指针
 src/app.manifest        DPI 感知与操作系统兼容声明
 src/app.config          .NET Framework 4 运行时声明
@@ -201,7 +211,8 @@ assets/coldy.png        运行时加载的透明精灵
 assets/coldy-logo.png   README 页眉的彩色涂鸦字标
 assets/coldy-avatar.png 文档页眉使用的全身形象
 assets/coldy-form3.gif  旧侧身形态草稿，程序不再加载
-assets/coldy-form4.gif  唱歌形态 cocococo 归档资源（软件不再加载/提供）
+assets/archive/coldy-form4.gif  唱歌形态 cocococo 归档资源（软件不再加载/提供）
+assets/coldy-form5-sheet.png  宠物医生透明图集，3 列 × 2 行
 tools/MakeForm3Gif.cs   旧侧身形态草稿的生成脚本
 tools/repair_form4.py   从手机录屏重建唱歌形态（前一版）
 tools/build_form4_hd.py 从官方 1440x2560 原片重建唱歌形态静态基底

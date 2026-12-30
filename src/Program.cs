@@ -18,17 +18,18 @@ using Microsoft.Win32;
 // The pendant itself is a transparent, topmost, click-through layered window.
 class Program
 {
-    public const string AppVersion = "1.8.0";
+    public const string AppVersion = "1.9.0";
     // One-time changelog revision, decoupled from AppVersion so showing the
     // update log never bumps the version nor triggers the auto-update offer.
-    public const string NotesRev = "girl-1";
+    public const string NotesRev = "doctor-1";
     static EventWaitHandle showEvent;
 
     [STAThread]
-    static void Main()
+    static void Main(string[] args)
     {
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
+        if (UpdateClient.RunInstaller(args)) return;
         bool createdNew;
         using (new Mutex(true, @"Local\Coldy.MousePendant", out createdNew))
         {
@@ -67,7 +68,120 @@ class Program
     }
 }
 
-class PendantForm : Form
+// Rows of the doctor's atlas: sleepy / blink / startled, then small O / smile / smiling blink.
+sealed class DoctorMotion
+{
+    public const int Awake = 4;
+    public const int Sleepy = 0;
+    const int IdleMs = 60000;
+    long entered, lastMove, reaction, sampleTime, blinkStart;
+    Point sample, previous;
+
+    public void Reset(long now)
+    {
+        entered = lastMove = now;
+        blinkStart = now + 4100;
+        reaction = now - 4000;
+        sampleTime = -1;
+    }
+
+    public int Frame(long now, Point cursor, bool animate = true)
+    {
+        // Every movement counts, even an out-and-back within one flick sample.
+        bool moved = sampleTime >= 0 && previous != cursor;
+        previous = cursor;
+        if (moved)
+        {
+            if (now - lastMove >= IdleMs)
+            {
+                sampleTime = -1;
+                blinkStart = now + 4100;
+            }
+            lastMove = now;
+        }
+        long dt = now - sampleTime;
+        if (sampleTime < 0 || dt >= 60)
+        {
+            double dx = cursor.X - sample.X, dy = cursor.Y - sample.Y;
+            if (animate && sampleTime >= 0 && dt <= 140 && now - reaction >= 4000 &&
+                dx * dx + dy * dy >= 1.8 * 1.8 * dt * dt)
+            {
+                reaction = now;
+                blinkStart = now + 4100;
+            }
+            sampleTime = now;
+            sample = cursor;
+        }
+        if (now - lastMove >= IdleMs) return Sleepy;
+        if (!animate) return Awake;
+        long t = now - reaction;
+        if (t < 100) return 1;
+        if (t < 320) return 2;
+        if (t < 1120) return 3;
+        if (now >= blinkStart && (now - blinkStart) % 4200 < 115) return 5;
+        return Awake;
+    }
+
+    public float Sway(long now)
+    {
+        // Radians, around the same hair tuft as the physical rope.
+        return 0.024f * (float)Math.Sin((now - entered) * (2 * Math.PI / 4600));
+    }
+}
+
+// Cowboy Coldy (A3) dedicated motion (2x2 = 4 frames):
+//   0 : Normal (deep sapphire-blue eye, tilted hat, cool flat/pouty mouth)
+//   1 : Real-fur Blink
+//   2 : Idle Revolver Draw (left holster empty, right cables hold revolver)
+//   3 : Idle Revolver Draw + Real-fur Blink
+sealed class CowboyMotion
+{
+    public const int Normal = 0;
+    public const int Blink = 1;
+    public const int GunDraw = 2;
+    public const int GunDrawBlink = 3;
+    const int IdleMs = 15000;
+    long entered, lastMove, blinkStart;
+    Point previous;
+    bool havePrev;
+
+    public void Reset(long now)
+    {
+        entered = lastMove = now;
+        blinkStart = now + 3800;
+        havePrev = false;
+    }
+
+    public int Frame(long now, Point cursor, bool animate = true)
+    {
+        bool moved = havePrev && (cursor.X != previous.X || cursor.Y != previous.Y);
+        previous = cursor;
+        havePrev = true;
+
+        if (moved)
+        {
+            if (now - lastMove >= IdleMs)
+                blinkStart = now + 3600;
+            lastMove = now;
+        }
+
+        bool blinking = animate && now >= blinkStart && (now - blinkStart) % 4000 < 135;
+
+        // Idle: draw out the western revolver (holsters immediately when cursor moves)
+        if (now - lastMove >= IdleMs)
+            return blinking ? GunDrawBlink : GunDraw;
+
+        if (!animate) return Normal;
+        return blinking ? Blink : Normal;
+    }
+
+    public float Sway(long now)
+    {
+        return 0.020f * (float)Math.Sin((now - entered) * (2 * Math.PI / 4800));
+    }
+}
+
+partial class PendantForm : Form
 {
     const int RopeSegments = 7;
     const float Gravity = 11000f;
@@ -111,6 +225,26 @@ class PendantForm : Form
     Bitmap[] form4;
     float body4H = 1f;
     PointF anchor4;
+    readonly DoctorMotion doctor = new DoctorMotion();
+    readonly CowboyMotion cowboy = new CowboyMotion();
+    readonly CowboyMotion shanghai = new CowboyMotion();
+    readonly CowboyMotion sheep = new CowboyMotion();
+    readonly Bitmap[] form5;
+    readonly float body5H;
+    readonly PointF anchor5;
+    public bool HasDoctor { get { return form5 != null; } }
+    readonly Bitmap[] form6;
+    readonly float body6H;
+    readonly PointF anchor6;
+    public bool HasCowboy { get { return form6 != null; } }
+    readonly Bitmap[] form7;
+    readonly float body7H;
+    readonly PointF anchor7;
+    public bool HasShanghai { get { return form7 != null; } }
+    readonly Bitmap[] form8;
+    readonly float body8H;
+    readonly PointF anchor8;
+    public bool HasSheep { get { return form8 != null; } }
     public bool hairUnlocked;
     public bool hairOn;
     int clickRun;
@@ -141,11 +275,9 @@ class PendantForm : Form
     readonly NotifyIcon tray = new NotifyIcon();
     bool placed;
     bool ticking;
-    bool hasLast;
-    int lastX;
-    int lastY;
-    int lastW;
-    int lastH;
+    long retryAfter;
+    IntPtr frameDC, frameDib, previousDib;
+    Bitmap surface;
     readonly Stopwatch clock = Stopwatch.StartNew();
     long lastClock;
     Icon appIcon;
@@ -198,6 +330,30 @@ class PendantForm : Form
             body4H = BodyHeight(form4[0]);
             anchor4 = FindAnchor(form4[0]);
         }
+        form5 = LoadSheet(Path.Combine(dir, "assets", "coldy-form5-sheet.png"), 3, 6);
+        if (HasDoctor)
+        {
+            body5H = BodyHeight(form5[0]);
+            anchor5 = FindCrownAnchor(form5[0]);
+        }
+        form6 = LoadSheet(Path.Combine(dir, "assets", "coldy-form6-sheet.png"), 2, 4);
+        if (HasCowboy)
+        {
+            body6H = BodyHeight(form6[0]);
+            anchor6 = FindCrownAnchor(form6[0]);
+        }
+        form7 = LoadSheet(Path.Combine(dir, "assets", "coldy-form7-sheet.png"), 2, 4);
+        if (HasShanghai)
+        {
+            body7H = BodyHeight(form7[0]);
+            anchor7 = FindCrownAnchor(form7[0]);
+        }
+        form8 = LoadSheet(Path.Combine(dir, "assets", "coldy-form8-sheet.png"), 2, 4);
+        if (HasSheep)
+        {
+            body8H = BodyHeight(form8[0]);
+            anchor8 = FindCrownAnchor(form8[0]);
+        }
         body3H[0] = form3Normal != null ? BodyHeight(form3Normal) : bodySpriteH;
         body3H[2] = form3Dizzy != null ? BodyHeight(form3Dizzy) : body3H[0];
         body3H[3] = form3Sleep != null ? BodyHeight(form3Sleep) : body3H[0];
@@ -211,7 +367,6 @@ class PendantForm : Form
         iconStream = stream;
         tray.Icon = appIcon;
         tray.Text = "Coldy";
-        tray.Visible = true;
         tray.ContextMenu = new ContextMenu();
 
         timer.Interval = 8;
@@ -235,6 +390,7 @@ class PendantForm : Form
     protected override void OnShown(EventArgs e)
     {
         base.OnShown(e);
+        tray.Visible = true;
         Point cursor = CursorPosition();
         float hang = cursorScale * 0.45f;
         rope.SetAnchor(cursor.X + hang * 0.25f, cursor.Y + hang, true);
@@ -247,6 +403,7 @@ class PendantForm : Form
     protected override void OnFormClosed(FormClosedEventArgs e)
     {
         timer.Stop();
+        ReleaseSurface();
         timeEndPeriod(1);
         tray.Visible = false;
         tray.Dispose();
@@ -267,6 +424,10 @@ class PendantForm : Form
         {
             for (int i = 0; i < form4.Length; i++) form4[i].Dispose();
         }
+        if (HasDoctor) foreach (Bitmap frame in form5) frame.Dispose();
+        if (HasCowboy) foreach (Bitmap frame in form6) frame.Dispose();
+        if (HasShanghai) foreach (Bitmap frame in form7) frame.Dispose();
+        if (HasSheep) foreach (Bitmap frame in form8) frame.Dispose();
         base.OnFormClosed(e);
     }
 
@@ -312,8 +473,16 @@ class PendantForm : Form
         ropeColor = Color.FromArgb(230, color.R, color.G, color.B);
     }
 
+    public bool IsHidden { get { return hidden; } }
     public void SetHidden(bool value)
     {
+        if (hidden && !value)
+        {
+            if (formIndex == 4) doctor.Reset(clock.ElapsedMilliseconds);
+            else if (formIndex == 5) cowboy.Reset(clock.ElapsedMilliseconds);
+            else if (formIndex == 6) shanghai.Reset(clock.ElapsedMilliseconds);
+            else if (formIndex == 7) sheep.Reset(clock.ElapsedMilliseconds);
+        }
         hidden = value;
     }
 
@@ -322,11 +491,19 @@ class PendantForm : Form
         if (index == 2 && form3Normal == null) index = 0;
         if (index == 1 && (form2 == null || form2.Length == 0)) index = 0;
         if (index == 3 && (form4 == null || form4.Length == 0)) index = 0;
-        if (index < 0 || index > 3) index = 0;
+        if (index == 4 && !HasDoctor) index = 0;
+        if (index == 5 && !HasCowboy) index = 0;
+        if (index == 6 && !HasShanghai) index = 0;
+        if (index == 7 && !HasSheep) index = 0;
+        if (index < 0 || index > 7) index = 0;
         if (formIndex == index) return;
         formIndex = index;
         animFrame = 0;
         animTime = 0;
+        if (index == 4) doctor.Reset(clock.ElapsedMilliseconds);
+        else if (index == 5) cowboy.Reset(clock.ElapsedMilliseconds);
+        else if (index == 6) shanghai.Reset(clock.ElapsedMilliseconds);
+        else if (index == 7) sheep.Reset(clock.ElapsedMilliseconds);
         if (index == 2)
         {
             form3State = 0;
@@ -348,6 +525,10 @@ class PendantForm : Form
         if (formIndex == 1) body = body2H;
         else if (formIndex == 2) body = body3H[form3State];
         else if (formIndex == 3) body = body4H;
+        else if (formIndex == 4) body = body5H;
+        else if (formIndex == 5) body = body6H;
+        else if (formIndex == 6) body = body7H;
+        else if (formIndex == 7) body = body8H;
         if (body < 1f) body = 1f;
         scale = displayHeight / body;
         float ax = anchorSpriteX;
@@ -367,6 +548,26 @@ class PendantForm : Form
             ax = anchor4.X;
             ay = anchor4.Y;
         }
+        else if (formIndex == 4)
+        {
+            ax = anchor5.X;
+            ay = anchor5.Y;
+        }
+        else if (formIndex == 5)
+        {
+            ax = anchor6.X;
+            ay = anchor6.Y;
+        }
+        else if (formIndex == 6)
+        {
+            ax = anchor7.X;
+            ay = anchor7.Y;
+        }
+        else if (formIndex == 7)
+        {
+            ax = anchor8.X;
+            ay = anchor8.Y;
+        }
         anchorX = ax * scale;
         anchorY = ay * scale;
         rope.SetLength(ropeLength);
@@ -374,6 +575,10 @@ class PendantForm : Form
 
     Bitmap CurrentPicture()
     {
+        if (formIndex == 7 && HasSheep) return form8[animFrame];
+        if (formIndex == 6 && HasShanghai) return form7[animFrame];
+        if (formIndex == 5 && HasCowboy) return form6[animFrame];
+        if (formIndex == 4) return form5[animFrame];
         if (formIndex == 3 && form4 != null && form4.Length > 0)
             return form4[animFrame];
         if (formIndex == 1 && form2 != null && form2.Length > 0)
@@ -681,9 +886,11 @@ class PendantForm : Form
         if (a >= 1f) { g.DrawImage(b, 0, 0, dw, dh); return; }
         var cm = new System.Drawing.Imaging.ColorMatrix();
         cm.Matrix33 = a;
-        var ia = new System.Drawing.Imaging.ImageAttributes();
-        ia.SetColorMatrix(cm);
-        g.DrawImage(b, new Rectangle(0, 0, (int)dw, (int)dh), 0, 0, b.Width, b.Height, GraphicsUnit.Pixel, ia);
+        using (var ia = new ImageAttributes())
+        {
+            ia.SetColorMatrix(cm);
+            g.DrawImage(b, new Rectangle(0, 0, (int)dw, (int)dh), 0, 0, b.Width, b.Height, GraphicsUnit.Pixel, ia);
+        }
     }
 
     // Form 3 scene brain: idle / typing / master-output audio / swing reversals.
@@ -864,7 +1071,7 @@ class PendantForm : Form
         ticking = true;
         try
         {
-            TickCore();
+            TickCore(clock.ElapsedMilliseconds, CursorPosition());
         }
         finally
         {
@@ -872,28 +1079,17 @@ class PendantForm : Form
         }
     }
 
-    void TickCore()
+    void TickCore(long now, Point cursor)
     {
-        long now = clock.ElapsedMilliseconds;
-        int elapsed = (int)(now - lastClock);
+        long gap = now - lastClock;
         lastClock = now;
-        if (elapsed < 1) elapsed = 1;
-        if (elapsed > 33) elapsed = 33;
-
+        int elapsed = (int)Math.Max(1, Math.Min(gap, 33));
         if (hidden)
         {
-            if (!hiddenApplied)
-            {
-                ShowWindow(Handle, 0);
-                hiddenApplied = true;
-            }
+            HideFrame();
             return;
         }
-        if (hiddenApplied)
-        {
-            ShowWindow(Handle, 8);
-            hiddenApplied = false;
-        }
+        if (now < retryAfter) return;
 
         PollHairClicks(now);
         if (formIndex == 2) { PollSwingDizzy(now); Form3Update(now); }
@@ -912,14 +1108,37 @@ class PendantForm : Form
             }
         }
 
-        Point cursor = CursorPosition();
-
         float hang = cursorScale * 0.45f;
-        rope.SetAnchor(cursor.X + hang * 0.25f, cursor.Y + hang, !placed);
+        float x0 = cursor.X + hang * 0.25f, y0 = cursor.Y + hang;
+        // A discontinuity (resume or pointer warp) is not a fast swing.
+        bool jump = Math.Abs(x0 - rope.AnchorX) > 1500 || Math.Abs(y0 - rope.AnchorY) > 1500;
+        bool restart = !placed || gap > 250 || jump;
+        rope.SetAnchor(x0, y0, restart);
+        if (restart) rope.Reset();
+        else rope.Advance(elapsed / 1000.0);
         placed = true;
-        rope.Advance(elapsed / 1000.0);
 
         float angle = rope.Angle();
+        if (formIndex == 4)
+        {
+            animFrame = doctor.Frame(now, cursor);
+            angle += doctor.Sway(now);
+        }
+        else if (formIndex == 5 && HasCowboy)
+        {
+            animFrame = cowboy.Frame(now, cursor);
+            angle += cowboy.Sway(now);
+        }
+        else if (formIndex == 6 && HasShanghai)
+        {
+            animFrame = shanghai.Frame(now, cursor);
+            angle += shanghai.Sway(now);
+        }
+        else if (formIndex == 7 && HasSheep)
+        {
+            animFrame = sheep.Frame(now, cursor);
+            angle += sheep.Sway(now);
+        }
         float px = (float)rope.X[rope.Points - 1];
         float py = (float)rope.Y[rope.Points - 1];
         Bitmap picture = CurrentPicture();
@@ -950,85 +1169,119 @@ class PendantForm : Form
         }
 
         const int pad = 12;
-        int tightX = (int)Math.Floor(minX) - pad;
-        int tightY = (int)Math.Floor(minY) - pad;
-        int tightW = (int)Math.Ceiling(maxX) - tightX + pad;
-        int tightH = (int)Math.Ceiling(maxY) - tightY + pad;
-        if (tightW < 1) tightW = 1;
-        if (tightH < 1) tightH = 1;
-
-        int winX = tightX;
-        int winY = tightY;
-        int winR = tightX + tightW;
-        int winB = tightY + tightH;
-        if (hasLast)
+        // Windows uncovers the old position. Never allocate the space between monitors.
+        int winX = (int)Math.Floor(minX) - pad;
+        int winY = (int)Math.Floor(minY) - pad;
+        int winW = (int)Math.Ceiling(maxX) - winX + pad;
+        int winH = (int)Math.Ceiling(maxY) - winY + pad;
+        try
         {
-            int area = Math.Max(tightW, lastW) * Math.Max(tightH, lastH);
-            if (area < 1500 * 1500)
+            if (!EnsureSurface(winW, winH)) { FrameFailed(); return; }
+            using (var g = Graphics.FromImage(surface))
             {
-                if (lastX < winX) winX = lastX;
-                if (lastY < winY) winY = lastY;
-                if (lastX + lastW > winR) winR = lastX + lastW;
-                if (lastY + lastH > winB) winB = lastY + lastH;
+                g.Clear(Color.FromArgb(0));
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                g.PixelOffsetMode = PixelOffsetMode.Half;
+                g.InterpolationMode = InterpolationMode.HighQualityBilinear;
+                g.CompositingMode = CompositingMode.SourceOver;
+
+                var pts = new PointF[rope.Points];
+                for (int i = 0; i < rope.Points; i++)
+                    pts[i] = new PointF((float)rope.X[i] - winX, (float)rope.Y[i] - winY);
+                using (var pen = new Pen(ropeColor, 2.6f))
+                {
+                    pen.StartCap = LineCap.Round;
+                    pen.EndCap = LineCap.Round;
+                    pen.LineJoin = LineJoin.Round;
+                    if (pts.Length >= 3) g.DrawCurve(pen, pts, 0.45f);
+                    else g.DrawLines(pen, pts);
+                }
+
+                var state = g.Save();
+                g.TranslateTransform(px - winX, py - winY);
+                g.RotateTransform(angle * (180f / (float)Math.PI));
+                g.TranslateTransform(-anchorX, -anchorY);
+                Bitmap show = picture;
+                float meltAlpha = 1f;
+                if (formIndex == 2 && form3State == 3)
+                {
+                    float br = 1f + (float)(Math.Sin(now / 1000.0 * 1.6) * 0.015);
+                    g.ScaleTransform(br, br);
+                }
+                if (formIndex == 2 && f3Prev != null && now - f3TransStart < 300)
+                {
+                    float t = (now - f3TransStart) / 300f;
+                    DrawAlpha(g, f3Prev, dw, dh, 1f - t);
+                    DrawAlpha(g, show, dw, dh, t * meltAlpha);
+                }
+                else
+                {
+                    DrawAlpha(g, show, dw, dh, meltAlpha);
+                }
+                if (formIndex == 2 && form3State == 2) DrawDizzyOverlay(g, dw, dh, now);
+                if (formIndex == 2 && form3State == 3) DrawSleepOverlay(g, dw, dh, now);
+                g.Restore(state);
+                g.Flush(FlushIntention.Sync);
+            }
+            if (!PresentFrame(new Point(winX, winY), new Size(winW, winH)))
+            {
+                Debug.WriteLine("UpdateLayeredWindow: " + Marshal.GetLastWin32Error());
+                FrameFailed();
+                return;
+            }
+            // Never show the stale backing image while recovering or unhiding.
+            if (hiddenApplied)
+            {
+                SetFrameVisible(true);
+                hiddenApplied = false;
             }
         }
-        hasLast = true;
-        lastX = tightX;
-        lastY = tightY;
-        lastW = tightW;
-        lastH = tightH;
-        int winW = winR - winX;
-        int winH = winB - winY;
+        catch (OutOfMemoryException) { FrameFailed(); }
+        catch (ExternalException ex) { Debug.WriteLine(ex); FrameFailed(); }
+    }
 
-        using (var bmp = new Bitmap(winW, winH, PixelFormat.Format32bppArgb))
-        using (var g = Graphics.FromImage(bmp))
+    // Finds the rope anchor directly above the horizontal center of the character's
+    // body (not a tilted hat peak or side prop), using the wide lower-body base
+    // so the pendant hangs straight and balanced from dead center.
+    static PointF FindCrownAnchor(Bitmap b)
+    {
+        int topY = b.Height, botY = -1;
+        for (int y = 0; y < b.Height; y++)
+            for (int x = 0; x < b.Width; x++)
+                if (b.GetPixel(x, y).A > 128)
+                {
+                    if (y < topY) topY = y;
+                    if (y > botY) botY = y;
+                }
+        if (botY <= topY) return new PointF(b.Width / 2f, 8f);
+        int bh = botY - topY + 1;
+
+        int yStart = topY + (int)(bh * 0.76);
+        int yEnd = topY + (int)(bh * 0.95);
+        long sx = 0, n = 0;
+        for (int y = yStart; y <= yEnd; y++)
         {
-            g.Clear(Color.Transparent);
-            g.SmoothingMode = SmoothingMode.AntiAlias;
-            g.PixelOffsetMode = PixelOffsetMode.Half;
-            g.InterpolationMode = InterpolationMode.HighQualityBilinear;
-            g.CompositingMode = CompositingMode.SourceOver;
-
-            var pts = new PointF[rope.Points];
-            for (int i = 0; i < rope.Points; i++)
-                pts[i] = new PointF((float)rope.X[i] - winX, (float)rope.Y[i] - winY);
-            using (var pen = new Pen(ropeColor, 2.6f))
-            {
-                pen.StartCap = LineCap.Round;
-                pen.EndCap = LineCap.Round;
-                pen.LineJoin = LineJoin.Round;
-                if (pts.Length >= 3) g.DrawCurve(pen, pts, 0.45f);
-                else g.DrawLines(pen, pts);
-            }
-
-            var state = g.Save();
-            g.TranslateTransform(px - winX, py - winY);
-            g.RotateTransform(angle * (180f / (float)Math.PI));
-            g.TranslateTransform(-anchorX, -anchorY);
-            Bitmap show = picture;
-            float meltAlpha = 1f;
-            if (formIndex == 2 && form3State == 3)
-            {
-                float br = 1f + (float)(Math.Sin(now / 1000.0 * 1.6) * 0.015);
-                g.ScaleTransform(br, br);
-            }
-            if (formIndex == 2 && f3Prev != null && now - f3TransStart < 300)
-            {
-                float t = (now - f3TransStart) / 300f;
-                DrawAlpha(g, f3Prev, dw, dh, 1f - t);
-                DrawAlpha(g, show, dw, dh, t * meltAlpha);
-            }
-            else
-            {
-                DrawAlpha(g, show, dw, dh, meltAlpha);
-            }
-            if (formIndex == 2 && form3State == 2) DrawDizzyOverlay(g, dw, dh, now);
-            if (formIndex == 2 && form3State == 3) DrawSleepOverlay(g, dw, dh, now);
-            g.Restore(state);
-
-            Premultiply(bmp);
-            Present(bmp, winX, winY);
+            int lx = b.Width, rx = -1;
+            for (int x = 0; x < b.Width; x++)
+                if (b.GetPixel(x, y).A > 128)
+                {
+                    if (x < lx) lx = x;
+                    if (x > rx) rx = x;
+                }
+            if (rx >= lx) { sx += (lx + rx); n += 2; }
         }
+        float centerX = n > 0 ? sx / (float)n : b.Width / 2f;
+
+        int cx = Math.Max(3, Math.Min(b.Width - 4, (int)Math.Round(centerX)));
+        int hitY = topY;
+        for (int y = topY; y <= botY; y++)
+        {
+            int opaque = 0;
+            for (int ox = -3; ox <= 3; ox++)
+                if (b.GetPixel(cx + ox, y).A > 128) opaque++;
+            if (opaque >= 4) { hitY = y; break; }
+        }
+        return new PointF(centerX, hitY + 6f);
     }
 
     // The spoon sits above the crown, off to one side. Hang from the head fur
@@ -1089,75 +1342,62 @@ class PendantForm : Form
         return new PointF(sx / (float)n, sy / (float)n);
     }
 
-    static void Premultiply(Bitmap bmp)
+    protected virtual bool PresentFrame(Point dst, Size size)
     {
-        var rect = new Rectangle(0, 0, bmp.Width, bmp.Height);
-        var data = bmp.LockBits(rect, ImageLockMode.ReadWrite, PixelFormat.Format32bppArgb);
-        int bytes = Math.Abs(data.Stride) * bmp.Height;
-        byte[] px = new byte[bytes];
-        Marshal.Copy(data.Scan0, px, 0, bytes);
-        for (int i = 0; i < bytes; i += 4)
-        {
-            byte a = px[i + 3];
-            if (a == 0 || a == 255) continue;
-            px[i] = (byte)(px[i] * a / 255);
-            px[i + 1] = (byte)(px[i + 1] * a / 255);
-            px[i + 2] = (byte)(px[i + 2] * a / 255);
-        }
-        Marshal.Copy(px, 0, data.Scan0, bytes);
-        bmp.UnlockBits(data);
+        var origin = Point.Empty;
+        var blend = new BlendFunction { SourceConstantAlpha = 255, AlphaFormat = 1 };
+        return UpdateLayeredWindow(Handle, IntPtr.Zero, ref dst, ref size, frameDC, ref origin, 0, ref blend, 2);
     }
 
-    void Present(Bitmap bmp, int x, int y)
+    protected virtual void SetFrameVisible(bool visible)
     {
-        IntPtr screen = GetDC(IntPtr.Zero);
-        IntPtr mem = CreateCompatibleDC(screen);
-        var header = new BitmapInfoHeader();
-        header.biSize = 40;
-        header.biWidth = bmp.Width;
-        header.biHeight = -bmp.Height;
-        header.biPlanes = 1;
-        header.biBitCount = 32;
+        ShowWindow(Handle, visible ? 8 : 0);
+    }
+
+    void HideFrame()
+    {
+        placed = false;
+        if (hiddenApplied) return;
+        SetFrameVisible(false);
+        hiddenApplied = true;
+    }
+
+    void FrameFailed()
+    {
+        HideFrame();
+        ReleaseSurface();
+        retryAfter = lastClock + 80;
+    }
+
+    // A top-down, premultiplied DIB is both the GDI+ target and the layered
+    // window source. Bucket sizes avoid reallocating for every angle change.
+    bool EnsureSurface(int width, int height)
+    {
+        if (width <= 0 || height <= 0 || (long)width * height > 2250000) return false;
+        int w = (width + 127) & ~127, h = (height + 127) & ~127;
+        if (surface != null && surface.Width >= w && surface.Height >= h &&
+            surface.Width * surface.Height <= 4 * w * h) return true;
+        ReleaseSurface();
+        frameDC = CreateCompatibleDC(IntPtr.Zero);
+        if (frameDC == IntPtr.Zero) return false;
+        var header = new BitmapInfoHeader { biSize = 40, biWidth = w, biHeight = -h,
+            biPlanes = 1, biBitCount = 32 };
         IntPtr bits;
-        IntPtr hBmp = CreateDIBSection(screen, ref header, 0, out bits, IntPtr.Zero, 0);
-        if (hBmp == IntPtr.Zero)
-        {
-            DeleteDC(mem);
-            ReleaseDC(IntPtr.Zero, screen);
-            return;
-        }
-        var rect = new Rectangle(0, 0, bmp.Width, bmp.Height);
-        var data = bmp.LockBits(rect, ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
-        int rowBytes = bmp.Width * 4;
-        for (int row = 0; row < bmp.Height; row++)
-        {
-            IntPtr src = new IntPtr(data.Scan0.ToInt64() + (long)row * data.Stride);
-            IntPtr dst = new IntPtr(bits.ToInt64() + (long)row * rowBytes);
-            CopyMemory(dst, src, (uint)rowBytes);
-        }
-        bmp.UnlockBits(data);
-        IntPtr old = SelectObject(mem, hBmp);
-        try
-        {
-            var size = new Size(bmp.Width, bmp.Height);
-            var dst = new Point(x, y);
-            var srcPt = new Point(0, 0);
-            var blend = new BlendFunction
-            {
-                BlendOp = 0,
-                BlendFlags = 0,
-                SourceConstantAlpha = 255,
-                AlphaFormat = 1
-            };
-            UpdateLayeredWindow(Handle, screen, ref dst, ref size, mem, ref srcPt, 0, ref blend, 2);
-        }
-        finally
-        {
-            SelectObject(mem, old);
-            DeleteObject(hBmp);
-            DeleteDC(mem);
-            ReleaseDC(IntPtr.Zero, screen);
-        }
+        frameDib = CreateDIBSection(frameDC, ref header, 0, out bits, IntPtr.Zero, 0);
+        if (frameDib == IntPtr.Zero || bits == IntPtr.Zero) return false;
+        previousDib = SelectObject(frameDC, frameDib);
+        if (previousDib == IntPtr.Zero) return false;
+        surface = new Bitmap(w, h, w * 4, PixelFormat.Format32bppPArgb, bits);
+        return true;
+    }
+
+    void ReleaseSurface()
+    {
+        if (surface != null) { surface.Dispose(); surface = null; }
+        if (previousDib != IntPtr.Zero) SelectObject(frameDC, previousDib);
+        if (frameDib != IntPtr.Zero) DeleteObject(frameDib);
+        if (frameDC != IntPtr.Zero) DeleteDC(frameDC);
+        previousDib = frameDib = frameDC = IntPtr.Zero;
     }
 
     static Icon MakeColdyIcon(Bitmap source, out MemoryStream kept)
@@ -1266,12 +1506,6 @@ class PendantForm : Form
     static extern bool UpdateLayeredWindow(IntPtr hwnd, IntPtr hdcDst, ref Point pptDst,
         ref Size psize, IntPtr hdcSrc, ref Point pptSrc, int crKey, ref BlendFunction pblend, int dwFlags);
 
-    [DllImport("user32.dll")]
-    static extern IntPtr GetDC(IntPtr hwnd);
-
-    [DllImport("user32.dll")]
-    static extern int ReleaseDC(IntPtr hwnd, IntPtr hdc);
-
     [DllImport("gdi32.dll")]
     static extern IntPtr CreateCompatibleDC(IntPtr hdc);
 
@@ -1286,9 +1520,6 @@ class PendantForm : Form
 
     [DllImport("gdi32.dll")]
     static extern IntPtr CreateDIBSection(IntPtr hdc, ref BitmapInfoHeader pbmi, uint usage, out IntPtr bits, IntPtr hSection, uint offset);
-
-    [DllImport("kernel32.dll", EntryPoint = "RtlMoveMemory")]
-    static extern void CopyMemory(IntPtr dest, IntPtr src, uint length);
 
     [DllImport("winmm.dll")]
     static extern uint timeBeginPeriod(uint period);
@@ -1633,16 +1864,14 @@ class Rope
     }
 }
 
-class SettingsForm : Form
+partial class SettingsForm : Form
 {
     readonly PendantForm pendant = new PendantForm();
     readonly System.Windows.Forms.Timer hotkeyTimer = new System.Windows.Forms.Timer();
     readonly IceSlider ropeBar = new IceSlider();
     readonly IceSlider sizeBar = new IceSlider();
     readonly IceSlider cursorSizeBar = new IceSlider();
-    readonly ComboBox formBox = new ComboBox();
-    MenuItem hairItem;
-    MenuItem nightItem;
+    int selectedForm { get { return formBox.SelectedIndex; } set { formBox.SelectedIndex = value; } }
     readonly ComboBox cursorBox = new ComboBox();
     readonly Button colorButton = new Button();
     readonly Panel colorSwatch = new Panel();
@@ -1654,15 +1883,10 @@ class SettingsForm : Form
     readonly CheckBox startupBox = new CheckBox();
     readonly CheckBox backgroundBox = new CheckBox();
     readonly Button updateButton = new Button();
-    string newTag;
-    string newUrl;
     readonly MarkButton minButton = new MarkButton();
     readonly MarkButton closeButton = new MarkButton();
     Bitmap logo;
     int hairlineY;
-    int markDrawH;
-    int editorX;
-    int labelWidth;
     bool draggingWindow;
     Point dragOffset;
     int hotkeyVk = 0x77;
@@ -1677,8 +1901,6 @@ class SettingsForm : Form
     bool exitRequested;
     bool startHidden;
     bool allowShow;
-    bool updateBusy;
-    bool updating;
     string settingsPath;
     Color ropeColor = Color.FromArgb(55, 55, 62);
     // Form 4 keeps its own rope color (warm orange by default); editing the
@@ -1686,87 +1908,9 @@ class SettingsForm : Form
     Color ropeColorGirl = Color.FromArgb(240, 160, 80);
     Color ActiveRopeColor
     {
-        get { return formBox.SelectedIndex == 3 ? ropeColorGirl : ropeColor; }
+        get { return selectedForm == 3 ? ropeColorGirl : ropeColor; }
     }
     readonly int[] customColors = DefaultCustomColors();
-    int boxHeight = 34;
-    public static Color Ice = Color.FromArgb(231, 243, 248);
-    public static Color Ink = Color.FromArgb(45, 58, 68);
-    public static Color Field = Color.White;
-    public static Color Line = Color.FromArgb(214, 226, 234);
-    public static Color Muted = Color.FromArgb(90, 104, 116);
-    public static Color Accent = Color.FromArgb(75, 168, 212);
-    public static Color Track = Color.FromArgb(206, 222, 232);
-    public static Color FillOff = Color.FromArgb(170, 186, 196);
-    public static Color BtnBorder = Color.FromArgb(196, 214, 224);
-    public static Color BtnOver = Color.FromArgb(220, 236, 244);
-    public static Color BtnDown = Color.FromArgb(206, 228, 238);
-    public static Color SectionBar = Color.FromArgb(150, 200, 226);
-    public static bool warmTheme;
-    bool logoGirl;
-
-    // Form 4 (the girl) repaints the whole console from ice-blue to warm
-    // apricot / orange; every other form keeps the original ice palette.
-    public static void SetTheme(bool warm)
-    {
-        warmTheme = warm;
-        if (warm)
-        {
-            Ice = Color.FromArgb(255, 244, 229);
-            Ink = Color.FromArgb(92, 62, 38);
-            Field = Color.FromArgb(255, 250, 242);
-            Line = Color.FromArgb(240, 214, 182);
-            Muted = Color.FromArgb(150, 116, 84);
-            Accent = Color.FromArgb(240, 150, 60);
-            Track = Color.FromArgb(244, 222, 196);
-            FillOff = Color.FromArgb(210, 190, 168);
-            BtnBorder = Color.FromArgb(236, 204, 168);
-            BtnOver = Color.FromArgb(252, 232, 206);
-            BtnDown = Color.FromArgb(248, 220, 186);
-            SectionBar = Color.FromArgb(240, 160, 80);
-        }
-        else
-        {
-            Ice = Color.FromArgb(231, 243, 248);
-            Ink = Color.FromArgb(45, 58, 68);
-            Field = Color.White;
-            Line = Color.FromArgb(214, 226, 234);
-            Muted = Color.FromArgb(90, 104, 116);
-            Accent = Color.FromArgb(75, 168, 212);
-            Track = Color.FromArgb(206, 222, 232);
-            FillOff = Color.FromArgb(170, 186, 196);
-            BtnBorder = Color.FromArgb(196, 214, 224);
-            BtnOver = Color.FromArgb(220, 236, 244);
-            BtnDown = Color.FromArgb(206, 228, 238);
-            SectionBar = Color.FromArgb(150, 200, 226);
-        }
-    }
-
-    void RefreshTheme()
-    {
-        BackColor = Ice;
-        ForeColor = Ink;
-        foreach (Control c in Controls)
-        {
-            if (c is Label) { c.BackColor = Ice; c.ForeColor = Ink; }
-            else if (c is Button)
-            {
-                var b = (Button)c;
-                b.BackColor = Field; b.ForeColor = Ink;
-                b.FlatAppearance.BorderColor = BtnBorder;
-                b.FlatAppearance.MouseOverBackColor = BtnOver;
-                b.FlatAppearance.MouseDownBackColor = BtnDown;
-            }
-            else if (c is ComboBox) { c.BackColor = Field; c.ForeColor = Ink; }
-            else if (c is IceSlider) { c.BackColor = Ice; c.Invalidate(); }
-            else if (c is MarkButton) { c.BackColor = Ice; c.Invalidate(); }
-            else if (c is Panel && c != colorSwatch) { c.BackColor = SectionBar; }
-            else if (c is CheckBox) { c.BackColor = Ice; c.ForeColor = Ink; ((CheckBox)c).FlatStyle = FlatStyle.Flat; }
-        }
-        RefreshUpdateButton();
-        Invalidate();
-    }
-
     void LoadLogo(bool girl)
     {
         string dir = Path.GetDirectoryName(Application.ExecutablePath);
@@ -1785,132 +1929,10 @@ class SettingsForm : Form
         FormBorderStyle = FormBorderStyle.None;
         StartPosition = FormStartPosition.CenterScreen;
         DoubleBuffered = true;
-        Font = new Font("Microsoft YaHei UI", 9f);
-        BackColor = Ice;
-        ForeColor = Ink;
         KeyPreview = true;
-        string dir = Path.GetDirectoryName(Application.ExecutablePath);
-        settingsPath = Path.Combine(dir, "coldy.ini");
-        string logoPath = Path.Combine(dir, "assets", "coldy-logo.png");
-        if (File.Exists(logoPath))
-        {
-            try { logo = new Bitmap(logoPath); }
-            catch { logo = null; }
-        }
-
-        boxHeight = TextRenderer.MeasureText("选择颜色", Font).Height + 16;
-        if (boxHeight < 28) boxHeight = 28;
-        labelWidth = TextRenderer.MeasureText("隐藏快捷键", Font).Width + 16;
-        editorX = 28 + labelWidth;
-        int valueW = TextRenderer.MeasureText("420", Font).Width + 16;
-        int sliderW = 220;
-        int clientW = editorX + sliderW + 10 + valueW + 28;
-        int hotkeyW = ButtonWidth("请按两个键");
-        int hideW = ButtonWidth("隐藏人物");
-        int rowW = editorX + hotkeyW + 12 + hideW + 28;
-        if (clientW < rowW) clientW = rowW;
-        int colorW = ButtonWidth("选择颜色");
-        int colorRow = editorX + colorW + 8 + boxHeight + 28;
-        if (clientW < colorRow) clientW = colorRow;
-        if (clientW < 460) clientW = 460;
-        ClientSize = new Size(clientW, 720);
-
-        int chrome = boxHeight;
-        if (chrome > 32) chrome = 32;
-        if (chrome < 26) chrome = 26;
-        closeButton.CloseMark = true;
-        closeButton.SetBounds(clientW - 16 - chrome, 12, chrome, chrome);
-        minButton.SetBounds(closeButton.Left - 6 - chrome, 12, chrome, chrome);
-        Controls.Add(minButton);
-        Controls.Add(closeButton);
-
-        Icon = pendant.AppIcon;
-        startHidden = StartedInTray();
-
-        int bodyH = boxHeight * 2 + 4;
-        if (bodyH < 64) bodyH = 64;
-        markDrawH = bodyH * 380 / 242;
-        hairlineY = 12 + markDrawH + 12;
-        int y = hairlineY + 14;
-        int gap = 8;
-        int right = clientW - 28;
-        int fieldW = right - editorX;
-        if (fieldW > 280) fieldW = 280;
-
-        SetupBar(ropeBar, 0, 1000, 120);
-        SetupBar(sizeBar, 30, 420, 190);
-        SetupBar(cursorSizeBar, 16, 128, 32);
-        PrepareButton(colorButton);
-        colorButton.Text = "选择颜色";
-        PrepareCombo(formBox);
-        // The karaoke form is archived under assets/archive and no longer
-        // offered; the dropdown keeps the three live forms.
-        formBox.Items.AddRange(new object[] { "形态 1", "形态 2", "形态 3", "形态 4" });
-        formBox.SelectedIndex = 0;
-        PrepareCombo(cursorBox);
-        cursorBox.Items.AddRange(new object[] { "系统默认", "Ice", "Pixel", "Frost's Descent" });
-        cursorBox.SelectedIndex = 0;
-        PrepareButton(hotkeyButton);
-        hotkeyButton.Text = "F8";
-        PrepareButton(hideButton);
-        hideButton.Text = "隐藏人物";
-        Controls.Add(hideButton);
-
-        y = AddSection(y, "角色");
-        AddRow(y, "人物大小", sizeBar, sliderW, false);
-        PlaceValue(sizeValue, y, sliderW, valueW);
-        y += boxHeight + gap;
-        AddRow(y, "形态", formBox, fieldW < 180 ? fieldW : 180, true);
-        y += boxHeight + gap;
-        AddRow(y, "隐藏快捷键", hotkeyButton, hotkeyW, true);
-        FitButton(hotkeyButton, "请按两个键");
-        FitButton(hideButton, "隐藏人物");
-        hideButton.SetBounds(right - hideButton.Width, y, hideButton.Width, boxHeight);
-        y += boxHeight + 14;
-
-        y = AddSection(y, "绳子");
-        AddRow(y, "绳子长度", ropeBar, sliderW, false);
-        PlaceValue(ropeValue, y, sliderW, valueW);
-        y += boxHeight + gap;
-        AddRow(y, "绳子颜色", colorButton, colorW, true);
-        FitButton(colorButton, "选择颜色");
-        colorSwatch.BorderStyle = BorderStyle.FixedSingle;
-        colorSwatch.SetBounds(colorButton.Right + 8, colorButton.Top, boxHeight, boxHeight);
-        Controls.Add(colorSwatch);
-        ShowRopeColor();
-        y += boxHeight + 14;
-
-        y = AddSection(y, "光标");
-        AddRow(y, "光标", cursorBox, fieldW < 180 ? fieldW : 180, true);
-        y += boxHeight + gap;
-        AddRow(y, "光标大小", cursorSizeBar, sliderW, false);
-        PlaceValue(cursorSizeValue, y, sliderW, valueW);
-        y += boxHeight + 14;
-
-        startupBox.Text = "开机自启动";
-        startupBox.AutoSize = true;
-        startupBox.BackColor = Ice;
-        startupBox.ForeColor = Ink;
-        startupBox.SetBounds(28, y + 4, 120, boxHeight);
-        Controls.Add(startupBox);
-        backgroundBox.Text = "后台运行";
-        backgroundBox.AutoSize = true;
-        backgroundBox.BackColor = Ice;
-        backgroundBox.ForeColor = Ink;
-        backgroundBox.SetBounds(168, y + 4, 120, boxHeight);
-        Controls.Add(backgroundBox);
-        // Tiny update button pinned to the bottom-right corner; themed by
-        // RefreshTheme like every other button (ice for forms 1-3, warm for 4).
-        PrepareButton(updateButton);
-        updateButton.Text = "检查更新";
-        updateButton.AutoSize = true;
-        updateButton.SetBounds(right - 88, y + 4, 88, boxHeight);
-        Controls.Add(updateButton);
-        updateButton.Click += delegate { ClickUpdate(); };
-        updateButton.Paint += delegate(object s, PaintEventArgs e) { PaintUpdateBadge(e.Graphics); };
-        y += boxHeight + 20;
-        ClientSize = new Size(clientW, y);
-
+        settingsPath = Path.Combine(Application.StartupPath, "coldy.ini");
+        LoadLogo(false);
+        BuildConsole();
         LoadSettings();
         startupBox.Checked = StartupEnabled();
         ShowHotkey();
@@ -1920,16 +1942,10 @@ class SettingsForm : Form
         loading = false;
         ApplyAll(true);
 
-        ropeBar.ValueChanged += delegate { if (!loading) ApplyAll(false); };
+        ropeBar.ValueChanged += delegate { ChangeSlider(false); };
+        sizeBar.ValueChanged += delegate { ChangeSlider(false); };
+        cursorSizeBar.ValueChanged += delegate { ChangeSlider(true); };
         colorButton.Click += delegate { PickRopeColor(); };
-        sizeBar.ValueChanged += delegate { if (!loading) ApplyAll(false); };
-        cursorSizeBar.ValueChanged += delegate { if (!loading) ApplyAll(true); };
-        formBox.SelectedIndexChanged += delegate
-        {
-            if (loading) return;
-            ApplyAll(false);
-            Invalidate(new Rectangle(0, 0, ClientSize.Width, hairlineY + 1));
-        };
         cursorBox.SelectedIndexChanged += delegate { if (!loading) ApplyAll(true); };
         hotkeyButton.Click += delegate { BeginHotkeyCapture(); };
         hideButton.Click += delegate { ToggleHidden(); };
@@ -1959,13 +1975,7 @@ class SettingsForm : Form
         var menu = pendant.TrayIcon.ContextMenu;
         menu.MenuItems.Add(new MenuItem("显示控制台", delegate { ShowSettings(); }));
         menu.MenuItems.Add(new MenuItem("隐藏人物", delegate { ToggleHidden(); }));
-        hairItem = new MenuItem("", delegate { ToggleHair(); });
-        menu.MenuItems.Add(hairItem);
-        RefreshHairItem();
-        pendant.HairStateChanged += delegate { RefreshHairItem(); SaveSettings(); };
-        nightItem = new MenuItem("熬夜提醒", delegate { ToggleNight(); });
-        nightItem.Checked = pendant.nightEnable;
-        menu.MenuItems.Add(nightItem);
+        pendant.HairStateChanged += delegate { SaveSettings(); };
         menu.MenuItems.Add(new MenuItem("退出", delegate { RequestExit(); }));
         pendant.TrayIcon.DoubleClick += delegate { ShowSettings(); };
 
@@ -1988,10 +1998,10 @@ class SettingsForm : Form
         listener.Start();
         MatchBoxHeights();
         PositionUpdateButton();
+        RefreshTheme();
         ApplyRound();
-        if (NotesRequested() || !releaseNotesSeen)
-            Load += delegate { BeginInvoke((MethodInvoker)ShowReleaseNotes); };
-
+        if (NotesRequested()) Shown += delegate { ShowReleaseNotes(); };
+        Shown += delegate { UpdateClient.SignalReady(); };
         pendant.Show();
     }
 
@@ -2005,38 +2015,6 @@ class SettingsForm : Form
         }
     }
 
-    void MatchBoxHeights()
-    {
-        int item = boxHeight - 8;
-        if (item < 8) item = 8;
-        formBox.ItemHeight = item;
-        cursorBox.ItemHeight = item;
-        colorButton.Height = boxHeight;
-        hotkeyButton.Height = boxHeight;
-        hideButton.Height = boxHeight;
-        formBox.Height = boxHeight;
-        cursorBox.Height = boxHeight;
-        colorSwatch.SetBounds(colorButton.Right + 8, colorButton.Top, boxHeight, boxHeight);
-        hideButton.Top = hotkeyButton.Top;
-    }
-
-    int AddSection(int y, string title)
-    {
-        var bar = new Panel();
-        bar.BackColor = SectionBar;
-        bar.SetBounds(28, y + 5, 3, 14);
-        Controls.Add(bar);
-        var label = new Label();
-        label.Text = title;
-        label.AutoSize = false;
-        label.BackColor = Ice;
-        label.ForeColor = Ink;
-        label.TextAlign = ContentAlignment.MiddleLeft;
-        label.SetBounds(38, y, 160, 22);
-        Controls.Add(label);
-        return y + 22;
-    }
-
     void PollHotkey()
     {
         if (capturingHotkey || hotkeyVk == 0) return;
@@ -2045,39 +2023,6 @@ class SettingsForm : Form
             down = down && (GetAsyncKeyState(hotkeyVk2) & 0x8000) != 0;
         if (down && !chordDown) ToggleHidden();
         chordDown = down;
-    }
-
-    void AddRow(int y, string caption, Control editor, int editorWidth, bool box)
-    {
-        var label = new Label();
-        label.Text = caption;
-        label.AutoSize = false;
-        label.BackColor = Ice;
-        label.ForeColor = Ink;
-        label.TextAlign = ContentAlignment.MiddleLeft;
-        label.SetBounds(28, y, labelWidth, boxHeight);
-        int editorH = box ? boxHeight : editor.Height;
-        int editorY = y + (boxHeight - editorH) / 2;
-        editor.SetBounds(editorX, editorY, editorWidth, editorH);
-        Controls.Add(label);
-        Controls.Add(editor);
-    }
-
-    void PlaceValue(Label label, int y, int sliderW, int valueW)
-    {
-        label.AutoSize = false;
-        label.BackColor = Ice;
-        label.ForeColor = Ink;
-        label.TextAlign = ContentAlignment.MiddleLeft;
-        label.SetBounds(editorX + sliderW + 10, y, valueW, boxHeight);
-        Controls.Add(label);
-    }
-
-    int ButtonWidth(string text)
-    {
-        int width = TextRenderer.MeasureText(text, Font).Width + 28;
-        if (width < 96) width = 96;
-        return width;
     }
 
     static void PrepareButton(Button button)
@@ -2135,7 +2080,7 @@ class SettingsForm : Form
                 SaveSettings();
                 return;
             }
-            if (formBox.SelectedIndex == 3) ropeColorGirl = dialog.Color;
+            if (selectedForm == 3) ropeColorGirl = dialog.Color;
             else ropeColor = dialog.Color;
             ShowRopeColor();
             ApplyAll(false);
@@ -2163,14 +2108,6 @@ class SettingsForm : Form
     void ShowRopeColor()
     {
         colorSwatch.BackColor = ActiveRopeColor;
-    }
-
-    void FitButton(Button button, string text)
-    {
-        Size measured = TextRenderer.MeasureText(text, Font);
-        int width = measured.Width + 28;
-        if (width < 96) width = 96;
-        button.SetBounds(button.Left, button.Top, width, boxHeight);
     }
 
     static Color ParseColor(string val)
@@ -2208,19 +2145,20 @@ class SettingsForm : Form
         pendant.SetRopeLength(ropeBar.Value);
         pendant.SetRopeColor(ActiveRopeColor);
         pendant.SetDisplayHeight(sizeBar.Value);
-        pendant.SetForm(formBox.SelectedIndex);
-        bool girl = formBox.SelectedIndex == 3;
+        int fi = FormIndexFromSelection();
+        pendant.SetForm(fi);
+        bool girl = fi == 3;
         if (warmTheme != girl) { SetTheme(girl); RefreshTheme(); }
         if (logoGirl != girl) { logoGirl = girl; LoadLogo(girl); Invalidate(); }
         ShowRopeColor();
         pendant.SetCursorSize(cursorSizeBar.Value, cursorBox.SelectedIndex != 0);
         if (cursor) ApplyCursor();
-        SaveSettings();
+        if (!adjusting) SaveSettings();
     }
 
     void ToggleHidden()
     {
-        bool next = hideButton.Text == "隐藏人物";
+        bool next = !pendant.IsHidden;
         pendant.SetHidden(next);
         hideButton.Text = next ? "显示人物" : "隐藏人物";
         MenuItem item = pendant.TrayIcon.ContextMenu.MenuItems[1];
@@ -2384,29 +2322,6 @@ class SettingsForm : Form
         ApplyRound();
     }
 
-    protected override void OnPaint(PaintEventArgs e)
-    {
-        int top = 12;
-        // Top-left corner: just the wordmark, no live character preview.
-        if (logo != null && logo.Width > 0 && logo.Height > 0)
-        {
-            int maxW = minButton.Left - 12 - 28;
-            if (maxW < 40) maxW = 40;
-            float ls = Math.Min((float)maxW / logo.Width, (float)markDrawH / logo.Height);
-            int lw = (int)Math.Round(logo.Width * ls);
-            int lh = (int)Math.Round(logo.Height * ls);
-            if (lw > 0 && lh > 0)
-            {
-                e.Graphics.InterpolationMode = InterpolationMode.HighQualityBicubic;
-                e.Graphics.PixelOffsetMode = PixelOffsetMode.HighQuality;
-                e.Graphics.DrawImage(logo,
-                    new Rectangle(28, top + (markDrawH - lh) / 2, lw, lh));
-            }
-        }
-        using (var pen = new Pen(Line))
-            e.Graphics.DrawLine(pen, 28, hairlineY, ClientSize.Width - 28, hairlineY);
-    }
-
     protected override void OnMouseDown(MouseEventArgs e)
     {
         base.OnMouseDown(e);
@@ -2539,166 +2454,13 @@ class SettingsForm : Form
 
     void ShowReleaseNotes()
     {
-        using (Form dialog = new Form())
-        {
-            dialog.FormBorderStyle = FormBorderStyle.None;
-            dialog.ShowInTaskbar = false;
-            dialog.StartPosition = FormStartPosition.Manual;
-            dialog.AutoScaleMode = AutoScaleMode.None;
-            dialog.Font = new Font("Microsoft YaHei UI", 9f);
-            dialog.BackColor = Color.White;
-            dialog.TopMost = true;
-            string heading = "她一出场，控制台就暖了";
-            string body = "更新改动：\r\n"
-                + "· 新增形态4 女版 Coldy：循环动图，微笑/张嘴/吃惊一直做表情。\r\n"
-                + "· 头部身体持续呼吸、轻浮、微倾，无淡入淡出。\r\n"
-                + "· 选中形态4 控制台整套换暖黄/杏/橘配色，logo 换女版。\r\n"
-                + "· 女版弧底无脚，导线手自然下垂带黑色端帽。";
-            Font headFont = new Font("Microsoft YaHei UI", 10f, FontStyle.Bold);
-            Size measured;
-            int lineH;
-            int headH;
-            int headW;
-            string[] lines;
-            using (Graphics g = Graphics.FromHwnd(IntPtr.Zero))
-            {
-                lineH = (int)Math.Ceiling(dialog.Font.GetHeight(g));
-                headH = (int)Math.Ceiling(headFont.GetHeight(g));
-                headW = (int)Math.Ceiling(g.MeasureString(heading, headFont).Width);
-                float maxBodyW = 340f;
-                var wrapped = new List<string>();
-                foreach (string raw in body.Split('\n'))
-                {
-                    string line = raw.TrimEnd('\r');
-                    if (line.Length == 0) { wrapped.Add(" "); continue; }
-                    string cur = "";
-                    foreach (char ch in line)
-                    {
-                        string trial = cur + ch;
-                        if (g.MeasureString(trial, dialog.Font).Width > maxBodyW && cur.Length > 0)
-                        { wrapped.Add(cur); cur = ch.ToString(); }
-                        else cur = trial;
-                    }
-                    wrapped.Add(cur);
-                }
-                lines = wrapped.ToArray();
-                float maxW = 0;
-                for (int i = 0; i < lines.Length; i++)
-                {
-                    SizeF size = g.MeasureString(lines[i], dialog.Font);
-                    if (size.Width > maxW) maxW = size.Width;
-                }
-                measured = new Size((int)Math.Ceiling(maxW), lineH * lines.Length);
-            }
-
-            Color bar = Color.FromArgb(240, 240, 240);
-            int titleH = lineH + 8;
-            int buttonH = lineH + 12;
-            int footerH = buttonH + 6;
-            int imgSize = 190;
-            int markSize = 20;
-            int rightW = Math.Max(markSize + 8 + headW, measured.Width);
-            int clientW = 12 + imgSize + 18 + rightW + 14;
-            int contentTop = titleH + 12;
-            int rightHeadH = Math.Max(24, headH + 4);
-            int contentH = Math.Max(imgSize, rightHeadH + 8 + measured.Height);
-            int rightX = 12 + imgSize + 18;
-            int footerY = contentTop + contentH + 12;
-
-            var title = new Panel();
-            title.BackColor = bar;
-            title.SetBounds(0, 0, clientW, titleH);
-            var caption = new Label();
-            caption.Text = "Coldy";
-            caption.BackColor = bar;
-            caption.ForeColor = Color.Black;
-            caption.AutoSize = false;
-            caption.TextAlign = ContentAlignment.MiddleLeft;
-            caption.SetBounds(8, 0, 80, titleH);
-            title.Controls.Add(caption);
-            var close = new Button();
-            close.Text = "×";
-            close.FlatStyle = FlatStyle.Flat;
-            close.FlatAppearance.BorderSize = 0;
-            close.BackColor = bar;
-            close.ForeColor = Color.Black;
-            close.TabStop = false;
-            close.SetBounds(clientW - titleH, 0, titleH, titleH);
-            close.DialogResult = DialogResult.OK;
-            title.Controls.Add(close);
-
-            var icon = new PictureBox();
-            Image sad = null;
-            try
-            {
-                string sadPath = Path.Combine(Application.StartupPath, "assets", "coldy-sad.png");
-                if (File.Exists(sadPath))
-                    using (var fs = File.OpenRead(sadPath))
-                    using (var tmp = new Bitmap(fs))
-                        sad = new Bitmap(tmp);
-            }
-            catch { }
-            icon.Image = sad ?? SystemIcons.Information.ToBitmap();
-            icon.SizeMode = PictureBoxSizeMode.Zoom;
-            icon.BackColor = Color.White;
-            icon.SetBounds(12, contentTop + (contentH - imgSize) / 2, imgSize, imgSize);
-
-            // Single owner-drawn heading row: icon and title share one vertical
-            // centre line, so they can never sit off-axis from each other.
-            var headRow = new Panel();
-            headRow.BackColor = Color.White;
-            headRow.SetBounds(rightX, contentTop, rightW, rightHeadH);
-            headRow.Paint += delegate(object sender, PaintEventArgs e)
-            {
-                e.Graphics.DrawIcon(SystemIcons.Information,
-                    new Rectangle(0, (rightHeadH - markSize) / 2, markSize, markSize));
-                using (var sf = new StringFormat())
-                {
-                    sf.Alignment = StringAlignment.Near;
-                    sf.LineAlignment = StringAlignment.Center;
-                    e.Graphics.DrawString(heading, headFont, Brushes.Black,
-                        new RectangleF(markSize + 8, 0, rightW - markSize - 8, rightHeadH), sf);
-                }
-            };
-
-            var text = new Label();
-            text.BackColor = Color.White;
-            text.ForeColor = Color.Black;
-            text.AutoSize = false;
-            text.UseCompatibleTextRendering = true;
-            text.Text = string.Join("\r\n", lines);
-            text.SetBounds(rightX, contentTop + rightHeadH + 8, measured.Width + 2, measured.Height);
-
-            var footer = new Panel();
-            footer.BackColor = bar;
-            footer.SetBounds(0, footerY, clientW, footerH);
-            var button = new Button();
-            button.Text = "确定";
-            button.SetBounds(clientW - 8 - 72, (footerH - buttonH) / 2, 72, buttonH);
-            button.DialogResult = DialogResult.OK;
-            footer.Controls.Add(button);
-
-            dialog.ClientSize = new Size(clientW, footerY + footerH);
-            dialog.Controls.Add(icon);
-            dialog.Controls.Add(headRow);
-            dialog.Controls.Add(text);
-            dialog.Controls.Add(title);
-            dialog.Controls.Add(footer);
-            dialog.AcceptButton = button;
-            dialog.CancelButton = close;
-            dialog.Paint += delegate(object sender, PaintEventArgs e)
-            {
-                using (Pen pen = new Pen(Color.FromArgb(196, 196, 196)))
-                    e.Graphics.DrawRectangle(pen, 0, 0, dialog.ClientSize.Width - 1, dialog.ClientSize.Height - 1);
-            };
-            Rectangle area = Screen.PrimaryScreen.WorkingArea;
-            dialog.Location = new Point(
-                area.Left + (area.Width - dialog.Width) / 2,
-                area.Top + (area.Height - dialog.Height) / 2);
-            dialog.ShowDialog();
-            releaseNotesSeen = true;
-            SaveSettings();
-        }
+        string message = pendant.HasDoctor
+            ? "在「形态」中选择宠物医生。光标静止一分钟后蓝眼会半闭，移动即可唤醒。"
+            : "未找到宠物医生，请检查 assets 目录中的 coldy-form5-sheet.png。";
+        MessageBox.Show(this, message + "\r\n\r\n恢复经典控制台和绳子摆动，减少卡顿时的绘制开销。检查更新后可查看版本说明，下载校验通过后再确认安装。",
+            "Coldy " + Program.AppVersion, MessageBoxButtons.OK, MessageBoxIcon.None);
+        releaseNotesSeen = true;
+        SaveSettings();
     }
 
     const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
@@ -2729,245 +2491,6 @@ class SettingsForm : Form
         }
     }
 
-    // Sole way a release reaches the user: they pressed the corner button.
-    void ClickUpdate()
-    {
-        if (updating || exitRequested || IsDisposed) return;
-        if (newTag != null)
-        {
-            OfferUpdate(newTag, newUrl);
-            return;
-        }
-        if (updateBusy) return;
-        updateBusy = true;
-        updateButton.Text = "检查中…";
-        PositionUpdateButton();
-        ThreadPool.QueueUserWorkItem(delegate
-        {
-            string tag = null;
-            string url = null;
-            bool newer = false;
-            try { newer = UpdateClient.TryGetNewer(Program.AppVersion, out tag, out url); }
-            catch { newer = false; }
-            try
-            {
-                BeginInvoke((MethodInvoker)delegate
-                {
-                    updateBusy = false;
-                    if (newer)
-                    {
-                        newTag = tag;
-                        newUrl = url;
-                        RefreshUpdateButton();
-                        OfferUpdate(tag, url);
-                    }
-                    else
-                    {
-                        updateButton.Text = "已是最新";
-                        PositionUpdateButton();
-                        var back = new System.Windows.Forms.Timer();
-                        back.Interval = 1500;
-                        back.Tick += delegate
-                        {
-                            back.Stop();
-                            back.Dispose();
-                            RefreshUpdateButton();
-                        };
-                        back.Start();
-                    }
-                });
-            }
-            catch { updateBusy = false; }
-        });
-    }
-
-    void PositionUpdateButton()
-    {
-        updateButton.Left = ClientSize.Width - 28 - updateButton.Width;
-        updateButton.Top = startupBox.Top + (startupBox.Height - updateButton.Height) / 2;
-    }
-
-    void RefreshUpdateButton()
-    {
-        if (newTag != null)
-        {
-            updateButton.Text = "立即更新";
-            updateButton.ForeColor = Accent;
-        }
-        else
-        {
-            updateButton.Text = "检查更新";
-            updateButton.ForeColor = Ink;
-        }
-        PositionUpdateButton();
-        updateButton.Invalidate();
-    }
-
-    void PaintUpdateBadge(Graphics g)
-    {
-        if (newTag == null) return;
-        using (var b = new SolidBrush(Accent))
-            g.FillEllipse(b, updateButton.Width - 10, 3, 7, 7);
-    }
-
-    // The update prompt deliberately carries no changelog: version + a choice,
-    // nothing else. The user decides whether this version gets installed.
-    void OfferUpdate(string tag, string url)
-    {
-        if (updating || exitRequested || IsDisposed) return;
-        if (!AskUpdate(tag)) return;
-        updating = true;
-        BeginDownload(url);
-    }
-
-    bool AskUpdate(string tag)
-    {
-        Color accent = Accent;
-        Color ink = Ink;
-        Color field = Field;
-        Color line = Line;
-        Color muted = Muted;
-        string heading = "发现新版本 " + tag;
-        Font headFont = new Font("Microsoft YaHei UI", 11f, FontStyle.Bold);
-        Font bodyFont = Font;
-        int lineH;
-        SizeF headSize;
-        int primaryW;
-        int secondaryW;
-        using (Graphics g = Graphics.FromHwnd(IntPtr.Zero))
-        {
-            lineH = (int)Math.Ceiling(bodyFont.GetHeight(g));
-            headSize = g.MeasureString(heading, headFont);
-            primaryW = (int)Math.Ceiling(g.MeasureString("现在更新", bodyFont).Width) + 34;
-            secondaryW = (int)Math.Ceiling(g.MeasureString("以后再说", bodyFont).Width) + 34;
-        }
-        int pad = 22;
-        int headH = (int)Math.Ceiling(headSize.Height);
-        int btnH = lineH + 14;
-        // Version line and the button row are the whole prompt; the space the
-        // old explanation used to take is where the changelog goes later.
-        int clientW = Math.Max(300, Math.Max((int)Math.Ceiling(headSize.Width),
-            primaryW + 8 + secondaryW) + pad * 2);
-        int buttonsY = pad + headH + 22;
-
-        var dialog = new Form();
-        dialog.FormBorderStyle = FormBorderStyle.None;
-        dialog.ShowInTaskbar = false;
-        dialog.StartPosition = FormStartPosition.Manual;
-        dialog.BackColor = field;
-        dialog.ForeColor = ink;
-        dialog.Font = bodyFont;
-        dialog.Text = "Coldy";
-        dialog.ClientSize = new Size(clientW, buttonsY + btnH + pad - 4);
-        dialog.TopMost = true;
-
-        var head = new Label();
-        head.Text = heading;
-        head.Font = headFont;
-        head.BackColor = field;
-        head.ForeColor = accent;
-        head.AutoSize = false;
-        head.SetBounds(pad, pad, clientW - pad * 2, headH);
-
-        var primary = new Button();
-        primary.Text = "现在更新";
-        PrepareButton(primary);
-        primary.BackColor = accent;
-        primary.ForeColor = Color.White;
-        primary.FlatAppearance.BorderSize = 0;
-        primary.FlatAppearance.MouseOverBackColor = ControlPaint.Dark(accent, 0.08f);
-        primary.FlatAppearance.MouseDownBackColor = ControlPaint.Dark(accent, 0.18f);
-        primary.SetBounds(clientW - pad - primaryW, buttonsY, primaryW, btnH);
-        primary.DialogResult = DialogResult.OK;
-
-        var secondary = new Button();
-        secondary.Text = "以后再说";
-        PrepareButton(secondary);
-        secondary.BackColor = field;
-        secondary.ForeColor = muted;
-        secondary.SetBounds(clientW - pad - primaryW - 8 - secondaryW, buttonsY, secondaryW, btnH);
-        secondary.DialogResult = DialogResult.Cancel;
-
-        dialog.Controls.Add(head);
-        dialog.Controls.Add(primary);
-        dialog.Controls.Add(secondary);
-        dialog.AcceptButton = primary;
-        dialog.CancelButton = secondary;
-        dialog.Paint += delegate(object sender, PaintEventArgs e)
-        {
-            using (Pen pen = new Pen(line))
-                e.Graphics.DrawRectangle(pen, 0, 0, dialog.ClientSize.Width - 1, dialog.ClientSize.Height - 1);
-        };
-        Rectangle owner = Bounds;
-        dialog.Location = new Point(
-            owner.Left + (owner.Width - dialog.Width) / 2,
-            owner.Top + (owner.Height - dialog.Height) / 2);
-        bool accepted = dialog.ShowDialog(this) == DialogResult.OK;
-        dialog.Dispose();
-        headFont.Dispose();
-        return accepted;
-    }
-
-    void BeginDownload(string url)
-    {
-        ThreadPool.QueueUserWorkItem(delegate
-        {
-            try
-            {
-                string root = Path.Combine(Path.GetTempPath(), "ColdyUpdate");
-                if (Directory.Exists(root)) Directory.Delete(root, true);
-                Directory.CreateDirectory(root);
-                string zipPath = Path.Combine(root, "update.zip");
-                UpdateClient.Download(url, zipPath);
-                string unpacked = Path.Combine(root, "files");
-                ZipFile.ExtractToDirectory(zipPath, unpacked);
-                string payload = UpdateClient.PayloadRoot(unpacked);
-                BeginInvoke((MethodInvoker)delegate { ApplyUpdate(payload); });
-            }
-            catch (Exception ex)
-            {
-                updating = false;
-                try
-                {
-                    string message = ex.Message;
-                    BeginInvoke((MethodInvoker)delegate
-                    {
-                        MessageBox.Show("更新没有完成。\r\n" + message, "Coldy");
-                    });
-                }
-                catch { }
-            }
-        });
-    }
-
-    void ApplyUpdate(string unpacked)
-    {
-        string exe = Application.ExecutablePath;
-        string dest = Path.GetDirectoryName(exe);
-        if (dest.EndsWith("\\")) dest = dest.Substring(0, dest.Length - 1);
-        int pid = Process.GetCurrentProcess().Id;
-        string bat = Path.Combine(Path.GetTempPath(), "coldy-update.cmd");
-        string script = "@echo off\r\n"
-            + ":wait\r\n"
-            + "tasklist /FI \"PID eq " + pid + "\" | find \"" + pid + "\" >nul\r\n"
-            + "if not errorlevel 1 (\r\n"
-            + "ping -n 2 127.0.0.1 >nul\r\n"
-            + "goto wait\r\n"
-            + ")\r\n"
-            + "xcopy /e /y /i \"" + unpacked + "\\*\" \"" + dest + "\" >nul\r\n"
-            + "start \"\" \"" + exe + "\"\r\n"
-            + "del \"%~f0\"\r\n";
-        File.WriteAllText(bat, script, Encoding.Default);
-        var start = new ProcessStartInfo();
-        start.FileName = "cmd.exe";
-        start.Arguments = "/c \"" + bat + "\"";
-        start.CreateNoWindow = true;
-        start.UseShellExecute = false;
-        start.WindowStyle = ProcessWindowStyle.Hidden;
-        Process.Start(start);
-        RequestExit();
-    }
-
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
         if (!exitRequested && backgroundBox.Checked)
@@ -2978,6 +2501,7 @@ class SettingsForm : Form
         }
         exitRequested = true;
         hotkeyTimer.Stop();
+        StopConsole();
         if (cursorApplied) CursorFactory.Restore();
         SaveSettings();
         if (logo != null) logo.Dispose();
@@ -3031,7 +2555,6 @@ class SettingsForm : Form
             else if (key == "hairOn") pendant.hairOn = val == "1";
             else if (key == "nightEnable") pendant.nightEnable = val == "1";
         }
-        RefreshHairItem();
         if (sawVk) hotkeyVk = fileVk;
         if (sawVk2) hotkeyVk2 = fileVk2;
         if (!sawVk2 && fileMod != 0 && hotkeyVk != 0)
@@ -3089,45 +2612,30 @@ class SettingsForm : Form
             cursorBox.SelectedIndex = 0;
     }
 
-    void RefreshHairItem()
-    {
-        if (hairItem == null) return;
-        if (!pendant.hairUnlocked)
-        {
-            hairItem.Text = "头发形态（连续左键 5 次解锁）";
-            hairItem.Enabled = false;
-            hairItem.Checked = false;
-        }
-        else
-        {
-            hairItem.Text = "头发形态";
-            hairItem.Enabled = true;
-            hairItem.Checked = pendant.hairOn;
-        }
-    }
-
-    void ToggleHair()
-    {
-        if (!pendant.hairUnlocked || !pendant.InNormalState) return;
-        pendant.hairOn = !pendant.hairOn;
-        RefreshHairItem();
-        SaveSettings();
-    }
-
-    void ToggleNight()
-    {
-        pendant.nightEnable = !pendant.nightEnable;
-        nightItem.Checked = pendant.nightEnable;
-        SaveSettings();
-    }
-
     void SelectForm(string val)
     {
-        // "3" selects the scene-composite form (form 3); "4" selects the girl.
-        if (val == "2" || val == "gif") formBox.SelectedIndex = 1;
-        else if (val == "3") formBox.SelectedIndex = 2;
-        else if (val == "4") formBox.SelectedIndex = 3;
-        else formBox.SelectedIndex = 0;
+        if (val == "2" || val == "gif") selectedForm = 1;
+        else if (val == "3") selectedForm = 2;
+        else if (val == "4") selectedForm = 3;
+        else if (val == "5" && pendant.HasDoctor) selectedForm = formBox.Items.IndexOf("宠物医生");
+        else if (val == "6" && pendant.HasCowboy) selectedForm = formBox.Items.IndexOf("西部牛仔");
+        else if (val == "7" && pendant.HasShanghai) selectedForm = formBox.Items.IndexOf("上海滩绅士");
+        else if (val == "8" && pendant.HasSheep) selectedForm = formBox.Items.IndexOf("绵羊卷");
+        else selectedForm = 0;
+    }
+
+    int FormIndexFromSelection()
+    {
+        object sel = formBox.SelectedItem;
+        if (sel != null)
+        {
+            string s = sel.ToString();
+            if (s == "宠物医生") return 4;
+            if (s == "西部牛仔") return 5;
+            if (s == "上海滩绅士") return 6;
+            if (s == "绵羊卷") return 7;
+        }
+        return selectedForm >= 0 ? selectedForm : 0;
     }
 
     static string FormKey(int index)
@@ -3135,6 +2643,10 @@ class SettingsForm : Form
         if (index == 1) return "2";
         if (index == 2) return "3";
         if (index == 3) return "4";
+        if (index == 4) return "5";
+        if (index == 5) return "6";
+        if (index == 6) return "7";
+        if (index == 7) return "8";
         return "1";
     }
 
@@ -3155,7 +2667,7 @@ class SettingsForm : Form
             + "ropeColorGirl=" + ropeColorGirl.R + "," + ropeColorGirl.G + "," + ropeColorGirl.B + "\r\n"
             + "customColors=" + colors + "\r\n"
             + "size=" + sizeBar.Value + "\r\n"
-            + "form=" + FormKey(formBox.SelectedIndex) + "\r\n"
+            + "form=" + FormKey(FormIndexFromSelection()) + "\r\n"
             + "cursor=" + styles[index] + "\r\n"
             + "cursorSize=" + cursorSizeBar.Value + "\r\n"
             + "hotkey=" + hotkeyButton.Text + "\r\n"
@@ -3230,6 +2742,21 @@ class IceSlider : Control
         }
     }
 
+    protected override bool IsInputKey(Keys key)
+    {
+        return key == Keys.Left || key == Keys.Right || base.IsInputKey(key);
+    }
+
+    protected override void OnKeyDown(KeyEventArgs e)
+    {
+        if (e.KeyCode == Keys.Left || e.KeyCode == Keys.Right)
+        {
+            Value += e.KeyCode == Keys.Left ? -1 : 1;
+            e.Handled = true;
+        }
+        base.OnKeyDown(e);
+    }
+
     public IceSlider()
     {
         SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
@@ -3297,6 +2824,7 @@ class IceSlider : Control
             using (var brush = new SolidBrush(fill))
                 g.FillRectangle(brush, pad, cy - 2, fillW, 4);
         }
+        if (Focused && ShowFocusCues) ControlPaint.DrawFocusRectangle(g, ClientRectangle);
         int thumb = 14;
         int tx = pad + fillW - thumb / 2;
         if (tx < pad - 2) tx = pad - 2;
@@ -4884,130 +4412,4 @@ public class CursorFactory
 
     [DllImport("gdi32.dll")]
     static extern bool DeleteObject(IntPtr hObject);
-}
-
-static class UpdateClient
-{
-    const string Latest = "https://api.github.com/repos/wei-ei-ei/coldy-mouse-pendant/releases/latest";
-
-    public static bool TryGetNewer(string current, out string tag, out string url)
-    {
-        tag = null;
-        url = null;
-        EnsureTls();
-        string json;
-        using (var client = new WebClient())
-        {
-            client.Headers[HttpRequestHeader.UserAgent] = "Coldy";
-            json = client.DownloadString(Latest);
-        }
-        // Update mode: only a published (non-draft, non-prerelease) GitHub release
-        // newer than the running version may trigger an update; commits/tags never do.
-        if (JsonBool(json, "draft") || JsonBool(json, "prerelease")) return false;
-        tag = JsonString(json, "tag_name", 0);
-        if (tag == null || tag.Length == 0) return false;
-        if (CompareVersions(tag, current) <= 0) return false;
-        url = FindZip(json);
-        return url != null;
-    }
-
-    public static void Download(string url, string path)
-    {
-        EnsureTls();
-        using (var client = new WebClient())
-        {
-            client.Headers[HttpRequestHeader.UserAgent] = "Coldy";
-            client.DownloadFile(url, path);
-        }
-    }
-
-    public static string PayloadRoot(string unpacked)
-    {
-        if (File.Exists(Path.Combine(unpacked, "Coldy.exe"))) return unpacked;
-        string[] dirs = Directory.GetDirectories(unpacked);
-        if (dirs.Length == 1 && File.Exists(Path.Combine(dirs[0], "Coldy.exe"))) return dirs[0];
-        return unpacked;
-    }
-
-    static void EnsureTls()
-    {
-        try { ServicePointManager.SecurityProtocol |= (SecurityProtocolType)3072; }
-        catch { }
-    }
-
-    static string FindZip(string json)
-    {
-        string found = null;
-        int from = 0;
-        while (from < json.Length)
-        {
-            string value = JsonString(json, "browser_download_url", from);
-            if (value == null) break;
-            int at = json.IndexOf(value, from);
-            from = at < 0 ? json.Length : at + value.Length;
-            value = value.Replace("\\/", "/");
-            if (!value.EndsWith(".zip")) continue;
-            if (value.IndexOf("/wei-ei-ei/coldy-mouse-pendant/") < 0) continue;
-            found = value;
-            if (value.IndexOf("win") >= 0) return value;
-        }
-        return found;
-    }
-
-    static string JsonString(string json, string key, int from)
-    {
-        string token = "\"" + key + "\"";
-        int at = json.IndexOf(token, from);
-        if (at < 0) return null;
-        int quote = json.IndexOf('"', at + token.Length);
-        if (quote < 0) return null;
-        int end = json.IndexOf('"', quote + 1);
-        if (end < 0) return null;
-        return json.Substring(quote + 1, end - quote - 1);
-    }
-
-    static bool JsonBool(string json, string key)
-    {
-        string token = "\"" + key + "\"";
-        int at = json.IndexOf(token, 0);
-        if (at < 0) return false;
-        int colon = json.IndexOf(':', at + token.Length);
-        if (colon < 0) return false;
-        int i = colon + 1;
-        while (i < json.Length && char.IsWhiteSpace(json[i])) i++;
-        return i + 4 <= json.Length && json.Substring(i, 4) == "true";
-    }
-
-    static int CompareVersions(string remote, string local)
-    {
-        int[] left = ParseVersion(remote);
-        int[] right = ParseVersion(local);
-        for (int i = 0; i < 3; i++)
-        {
-            if (left[i] == right[i]) continue;
-            return left[i] > right[i] ? 1 : -1;
-        }
-        return 0;
-    }
-
-    static int[] ParseVersion(string text)
-    {
-        int[] version = new int[3];
-        if (text == null) return version;
-        if (text.StartsWith("v") || text.StartsWith("V")) text = text.Substring(1);
-        string[] parts = text.Split('.');
-        for (int i = 0; i < parts.Length && i < 3; i++)
-        {
-            string digits = "";
-            for (int c = 0; c < parts[i].Length; c++)
-            {
-                char ch = parts[i][c];
-                if (ch < '0' || ch > '9') break;
-                digits += ch;
-            }
-            int n;
-            if (digits.Length > 0 && int.TryParse(digits, out n)) version[i] = n;
-        }
-        return version;
-    }
 }

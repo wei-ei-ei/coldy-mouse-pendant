@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Coldy · 挂件控制台交互提案</title>
+<style>
+*{box-sizing:border-box}
+:root{--ink:#203846;--muted:#546c7a;--accent:#09677e;--panel:#e5f4f7;--edge:#d9e4e9;--rope:#227b9b}
+body{margin:0;min-height:100vh;background:#edf1f4;color:var(--ink);font:14px/1.6 "Segoe UI","Microsoft YaHei UI",sans-serif;display:grid;place-items:center;padding:24px}
+main{width:min(100%,878px);background:#fff;border:1px solid var(--edge);border-radius:22px;box-shadow:0 15px 50px #1d425115;overflow:hidden}
+header,footer,.row,.strip,.group{display:flex;align-items:center;gap:12px}
+header,footer,.row,.strip{justify-content:space-between}
+header,footer{padding:14px 26px}
+header{border-bottom:1px solid var(--edge)}
+header img{width:90px;height:51px;object-fit:contain}
+header strong{border-left:1px solid var(--edge);padding-left:16px;font-size:16px}
+small,p,footer{color:var(--muted);font-size:13px}
+button,select{font:inherit;color:var(--ink);background:white;border:1px solid #c8d6dc;border-radius:9px;cursor:pointer;padding:7px 14px}
+button:hover{border-color:var(--accent);color:var(--accent)}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #e89938;outline-offset:2px}
+button.primary{color:white;background:var(--accent);border-color:var(--accent)}
+button.primary:hover{filter:brightness(1.14)}
+section{display:grid;grid-template-columns:38% 1fr}
+aside{background:var(--panel);text-align:center;display:flex;flex-direction:column;align-items:center;padding:12px 16px 22px}
+#stage{position:relative;width:100%;height:302px;overflow:hidden;touch-action:none;background:radial-gradient(#658ca42b 1px,transparent 1.2px) center/16px 16px;mask-image:linear-gradient(transparent,#000 7%,#000 95%,transparent)}
+#pin{position:absolute;top:21px;left:49%;height:0;width:0;transform-origin:top}
+#pin:before{content:"";position:absolute;left:-4px;top:-4px;width:8px;height:8px;border-radius:100%;background:var(--rope)}
+#cord{width:2px;background:var(--rope);margin-left:-1px}
+#actor{position:absolute;background-repeat:no-repeat}
+h1{margin:0;font-size:23px;letter-spacing:1px}
+aside p{margin:5px 0 16px}
+article{padding:24px 26px}
+h2{font-size:16px;margin:0}
+.strip{margin-bottom:13px}
+.choices{display:grid;grid-template-columns:repeat(5,1fr);gap:7px}
+.choices button{min-width:0;padding:6px 0 8px;font-size:13px;position:relative}
+.choices button[aria-pressed=true]{background:var(--panel);border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent);font-weight:bold;color:var(--accent)}
+.choices button[aria-pressed=true]:after{content:"✓";position:absolute;right:4px;top:0;font-size:12px}
+.thumb{display:block;width:60px;height:65px;margin:auto;background-repeat:no-repeat;background-position:center;background-size:contain}
+hr{border:0;border-top:1px solid var(--edge);margin:20px 0 17px}
+.row{min-height:42px}
+.row label{width:64px}
+input[type=range]{flex:1;min-width:20px;accent-color:var(--accent)}
+output{font-variant-numeric:tabular-nums;text-align:right;width:58px}
+input[type=color]{width:44px;height:28px;padding:1px;border-radius:6px;background:white;border:1px solid var(--edge);cursor:pointer}
+#colorValue{font-family:Consolas,monospace}
+.link{border:none;background:transparent;color:var(--accent);padding:3px}
+footer{border-top:1px solid var(--edge);flex-wrap:wrap}
+footer button{font-size:14px}
+dialog{border:none;border-radius:16px;padding:24px;width:min(380px,92vw);color:var(--ink)}
+dialog::backdrop{background:#20384657}
+dialog h2{margin:10px 0;font-size:19px}
+dialog .group{justify-content:flex-end;margin-top:22px}
+progress{accent-color:var(--accent);width:100%}
+@media(max-width:760px){body{padding:8px}section{grid-template-columns:1fr}#stage{height:275px}article,footer,header{padding:16px}.thumb{width:49px;height:54px}.choices button{font-size:12px}header small{display:none}.group{gap:8px}aside{padding:0 10px 16px}}
+</style>
+<main>
+<header><div class="group"><img src="../assets/coldy-logo.png" alt="Coldy"><strong>挂件控制台</strong></div><small>交互提案 · 仅在本页生效</small></header>
+<section>
+<aside>
+<div id="stage"><div id="pin"><div id="cord"></div><div id="actor"></div></div></div>
+<h1 id="name"></h1><p id="tip"></p>
+<div class="group"><button class="primary" id="play">试试甩动</button><button id="hide">隐藏挂件</button></div>
+</aside>
+<article>
+<div class="strip"><h2>选择形态</h2><small id="number"></small></div>
+<div class="choices" id="forms"></div>
+<hr>
+<div class="strip"><h2>外观</h2><button class="link" id="reset">恢复默认</button></div>
+<div class="row"><label for="size">人物大小</label><input type="range" min="30" max="420" value="190" id="size"><output for="size" id="heightValue"></output></div>
+<div class="row"><label for="length">绳子长度</label><input type="range" min="0" max="1000" value="120" id="length"><output for="length" id="lengthValue"></output></div>
+<div class="row"><label for="color">绳子颜色</label><span class="group"><span id="colorValue"></span><input type="color" id="color" value="#227b9b"></span></div>
+<hr>
+<div class="row"><label for="motion">动效</label><select id="motion"><option>自然摇摆</option><option>仅表情</option><option>静止预览</option></select></div>
+</article>
+</section>
+<footer><span id="status" role="status">当前版本 v1.8.0　·　手动检查更新</span>
+<div class="group"><select id="network" aria-label="模拟更新结果"><option>模拟有新版</option><option>模拟断网</option><option>模拟已最新</option></select><button id="check">检查更新</button></div></footer>
+</main>
+<dialog id="update"><small>更新流程演示 · 无网络请求</small><h2 id="title"></h2><p id="info"></p><progress hidden max="100" value="0"></progress><div class="group"><button id="cancel">稍后</button><button id="next" class="primary">下载更新</button></div></dialog>
+<script>
+const $=id=>document.getElementById(id);
+const forms=[
+ ['经典','coldy.png',1,1,'原版条纹围巾，随绳摆动。'],
+ ['蹲跳','coldy-form2.gif',1,1,'轻轻蹲下，再弹起来。'],
+ ['互动','coldy-form3-normal.png',1,1,'桌面版支持晃晕和打盹。'],
+ ['暖杏','coldy-form4-sheet.png',8,12,'换上暖色，看看她的表情。'],
+ ['宠物医生','coldy-form5-sheet.png',3,2,'快速甩动，他会吓一跳。']
+];
+const actor=$('actor'), pin=$('pin'), stage=$('stage'), dialog=$('update');
+let current=4, start=performance.now(), kick=-10000, hidden=false;
+function paint(el,i,f){
+ if(el.dataset.frame===i+'-'+f)return;
+ el.dataset.frame=i+'-'+f;
+ const [,file,x,y]=forms[i];
+ el.style.backgroundImage='url("../assets/'+file+'")';
+ el.style.backgroundSize=x===1?'contain':x*100+'% '+y*100+'%';
+ el.style.backgroundPosition=(x===1?50:f%x*100/(x-1))+'% '+(y===1?50:Math.floor(f/x)*100/(y-1))+'%';
+}
+forms.forEach(([name],i)=>{
+ let btn=document.createElement('button'), pic=document.createElement('span');
+ pic.className='thumb'; if(i===4)pic.style.width='49px';
+ paint(pic,i,i===4?2:0);btn.append(pic,name);btn.onclick=()=>choose(i);$('forms').append(btn);
+});
+function choose(i){
+ current=i;start=performance.now();kick=-10000;
+ [...$('forms').children].forEach((el,k)=>el.setAttribute('aria-pressed',k===i));
+ $('name').textContent=forms[i][0];$('tip').textContent=forms[i][4];
+ $('number').textContent='形态 '+(i+1)+' / 5';
+ document.body.style.setProperty('--panel',i===3?'#fff2df':'#e5f4f7');
+ document.body.style.setProperty('--accent',i===3?'#934612':'#09677e');
+ layout();show(true);
+}
+function layout(){
+ let h=+$('size').value,l=+$('length').value,scale=Math.min(1.23,(stage.clientHeight-37)/(h+l),stage.clientWidth*.77/h);
+ $('heightValue').value=h+' px';$('lengthValue').value=l+' px';
+ $('colorValue').textContent=$('color').value.toUpperCase();
+ document.body.style.setProperty('--rope',$('color').value);
+ let H=h*scale*[1.2,1.4,1.5,1.23,1.04][current],W=H*[1.06,1.06,1,1,.8][current];
+ let x=W*[.52,.47,.5,.49,.375][current], y=H*[.19,.24,.26,.15,.086][current];
+ $('cord').style.height=l*scale+'px';
+ Object.assign(actor.style,{width:W+'px',height:H+'px',left:-x+'px',top:l*scale-y+'px'});
+ pin.style.left='calc(50% + '+(x-W/2)+'px)';
+}
+function show(on){
+ hidden=!on;pin.hidden=hidden;$('hide').textContent=on?'隐藏挂件':'显示挂件';
+}
+$('hide').onclick=()=>show(hidden);
+$('play').onclick=()=>{show(true);$('motion').selectedIndex=0;kick=performance.now()};
+stage.onpointermove=e=>{if(Math.hypot(e.movementX,e.movementY)>14&&performance.now()-kick>4000)kick=performance.now()};
+['size','length','color'].forEach(id=>$(id).oninput=layout);
+$('reset').onclick=()=>{$('size').value=190;$('length').value=120;$('color').value='#227b9b';layout()};
+window.onresize=layout;
+function render(now){
+ let dt=now-start,t=now-kick,mode=$('motion').selectedIndex,f=0;
+ if(current===4){
+  if(kick<start)t=dt-1400;
+  let u=(t-1120)%7800;
+  f=t<0?0:t<100?1:t<320?2:t<1120?3:u<2400?4:u<2550?5:u<6100?0:u<6230?1:4;
+ }else if(current===3) f=Math.floor(dt/83)%96;
+ let a=mode?0:(current===4?1.38*Math.sin(dt*Math.PI/2300):0)+(now>kick?16*Math.exp(-(now-kick)/680)*Math.sin((now-kick)/140):0);
+ pin.style.transform='rotate('+a+'deg)';
+ if(current===1&&mode===2)paint(actor,0,0);else paint(actor,current,mode===2?0:f);
+ requestAnimationFrame(render);
+}
+choose(4);requestAnimationFrame(render);
+let timer,phase=0,version='v1.8.0',bar=document.querySelector('progress');
+function status(text){$('status').textContent=version+'　·　'+text}
+$('check').onclick=()=>{
+ $('check').disabled=true;status('正在检查…');
+ setTimeout(()=>{
+   $('check').disabled=false;
+   if($('network').selectedIndex===1){status('无法连接 GitHub，请联网后重试');$('check').textContent='重试';return}
+   $('check').textContent='检查更新';
+   if($('network').selectedIndex===2||version!=='v1.8.0'){status('已是最新');return}
+   status('有可用更新');phase=0;bar.hidden=true;bar.value=0;
+   $('title').textContent='v1.8.0 → v1.9.0（示例）';
+   $('info').textContent='新增宠物医生形态和动态预览。安装时会重启挂件，保留形态、绳色和快捷键。';
+   $('next').textContent='下载更新';$('cancel').textContent='稍后';dialog.showModal();
+ },550)
+};
+dialog.onclose=()=>{clearInterval(timer);$('next').disabled=false};
+$('cancel').onclick=()=>dialog.close();
+$('next').onclick=()=>{
+ if(phase===1){version='v1.9.0（模拟）';status('已更新，设置已保留');dialog.close();return}
+ $('next').disabled=true;bar.hidden=false;$('cancel').textContent='取消下载';
+ timer=setInterval(()=>{
+   bar.value+=5;$('title').textContent='下载中 '+bar.value+'%';
+   if(bar.value===100){
+    clearInterval(timer);phase=1;$('title').textContent='校验通过，可以安装';
+    $('cancel').textContent='稍后';$('next').disabled=false;$('next').textContent='重启并安装';
+   }
+ },90);
+};
+</script>
+</html>
